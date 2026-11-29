@@ -24,20 +24,26 @@
 #include <spdlog/spdlog.h>
 #include "../mod-api/mod_logger.h"
 
+namespace lualoader::logger {
+/* 项目自身日志统一走 LuaLoader 的 logger，而不是进程共享的默认 logger，
+ * 避免被 KernelLoader 等宿主改掉后日志被标成别人的名字。 */
+void write_global(spdlog::level::level_enum level, const std::string &message);
+}
+
 #if !defined(NDEBUG)
-#define LOG_TRACE(...) spdlog::trace("[{}:{}:{}] {}", __FILE__, __LINE__, __FUNCTION__, fmt::format(__VA_ARGS__))
-#define LOG_DEBUG(...) spdlog::debug("[{}:{}:{}] {}", __FILE__, __LINE__, __FUNCTION__, fmt::format(__VA_ARGS__))
-#define LOG_INFO(...) spdlog::info("[{}:{}:{}] {}", __FILE__, __LINE__, __FUNCTION__, fmt::format(__VA_ARGS__))
-#define LOG_WARN(...) spdlog::warn("[{}:{}:{}] {}", __FILE__, __LINE__, __FUNCTION__, fmt::format(__VA_ARGS__))
-#define LOG_ERROR(...) spdlog::error("[{}:{}:{}] {}", __FILE__, __LINE__, __FUNCTION__, fmt::format(__VA_ARGS__))
-#define LOG_CRITICAL(...) spdlog::critical("[{}:{}:{}] {}", __FILE__, __LINE__, __FUNCTION__, fmt::format(__VA_ARGS__))
+#define LOG_TRACE(...) ::lualoader::logger::write_global(spdlog::level::trace, fmt::format("[{}:{}:{}] {}", __FILE__, __LINE__, __FUNCTION__, fmt::format(__VA_ARGS__)))
+#define LOG_DEBUG(...) ::lualoader::logger::write_global(spdlog::level::debug, fmt::format("[{}:{}:{}] {}", __FILE__, __LINE__, __FUNCTION__, fmt::format(__VA_ARGS__)))
+#define LOG_INFO(...) ::lualoader::logger::write_global(spdlog::level::info, fmt::format("[{}:{}:{}] {}", __FILE__, __LINE__, __FUNCTION__, fmt::format(__VA_ARGS__)))
+#define LOG_WARN(...) ::lualoader::logger::write_global(spdlog::level::warn, fmt::format("[{}:{}:{}] {}", __FILE__, __LINE__, __FUNCTION__, fmt::format(__VA_ARGS__)))
+#define LOG_ERROR(...) ::lualoader::logger::write_global(spdlog::level::err, fmt::format("[{}:{}:{}] {}", __FILE__, __LINE__, __FUNCTION__, fmt::format(__VA_ARGS__)))
+#define LOG_CRITICAL(...) ::lualoader::logger::write_global(spdlog::level::critical, fmt::format("[{}:{}:{}] {}", __FILE__, __LINE__, __FUNCTION__, fmt::format(__VA_ARGS__)))
 #else
-#define LOG_TRACE(...) spdlog::trace("{}", fmt::format(__VA_ARGS__))
-#define LOG_DEBUG(...) spdlog::debug("{}", fmt::format(__VA_ARGS__))
-#define LOG_INFO(...) spdlog::info("{}", fmt::format(__VA_ARGS__))
-#define LOG_WARN(...) spdlog::warn("{}", fmt::format(__VA_ARGS__))
-#define LOG_ERROR(...) spdlog::error("{}", fmt::format(__VA_ARGS__))
-#define LOG_CRITICAL(...) spdlog::critical("{}", fmt::format(__VA_ARGS__))
+#define LOG_TRACE(...) ::lualoader::logger::write_global(spdlog::level::trace, fmt::format(__VA_ARGS__))
+#define LOG_DEBUG(...) ::lualoader::logger::write_global(spdlog::level::debug, fmt::format(__VA_ARGS__))
+#define LOG_INFO(...) ::lualoader::logger::write_global(spdlog::level::info, fmt::format(__VA_ARGS__))
+#define LOG_WARN(...) ::lualoader::logger::write_global(spdlog::level::warn, fmt::format(__VA_ARGS__))
+#define LOG_ERROR(...) ::lualoader::logger::write_global(spdlog::level::err, fmt::format(__VA_ARGS__))
+#define LOG_CRITICAL(...) ::lualoader::logger::write_global(spdlog::level::critical, fmt::format(__VA_ARGS__))
 #endif
 
 namespace lualoader::logger {

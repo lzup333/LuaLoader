@@ -141,6 +141,14 @@ void lualoader::logger::shutdown_mod() {
     g_mod_logger.reset();
 }
 
+void lualoader::logger::write_global(spdlog::level::level_enum level,
+                                    const std::string &message) {
+    auto logger = g_logger ? g_logger : spdlog::default_logger();
+    if (!logger)
+        return;
+    logger->log(level, message);
+}
+
 void lualoader::logger::write(const mod_log_level_t level, const char *tag, const char *message) {
     if (!message)
         return;
