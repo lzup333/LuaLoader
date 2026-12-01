@@ -14,12 +14,13 @@ namespace lualoader::lua_api {
 //     light_pet   = false,            -- 光源宠物（同类互斥）
 //     vanity_pet  = false,            -- 观赏宠物（同类互斥）
 //     apply       = function(player, time) end,      -- 挂上时
-//     update      = function(player, buff_index) end,-- 每帧（激活时；buff_index 为内核激活列表下标）
+//     update      = function(player, buff_index) end,-- 每帧（激活时；buff_index 为 player.buffType[] 槽位）
 //     language    = { en = {name=, description=}, zh = {...} },
 //   } -> runtime_id | nil
 //
-// 说明：自定义 Buff 不写入 Player.buffType，原版按 buff id 定长的表不需要扩容；
-//       存档由内核的 plr.tef 伴生文件按稳定键存读。
+// 说明：内核使用原生 Buff 架构。自定义 ID 会写进 Player.buffType / buffTime，
+//       由原版 AddBuff/UpdateBuffs 和原生 Buff 栏负责计时、绘制、悬停与联机；
+//       名称/说明通过语言回调写入 Lang 缓存，存档由内核的 plr.tef 伴生文件维护。
 // ========================================================================
 
 /// 内核以 terraria_buff_handle_t* 回调，故 buff 必须是首成员。
@@ -176,7 +177,10 @@ static std::string json_escape(const std::string &in) {
     return o;
 }
 
-/// 重建每种语言的 JSON：{ "buff_name_<loader>_<mod>": { "<name>": "..." }, ... }
+/// 重建每种语言的 JSON：
+/// { "buff_name_<loader>_<mod>": { "<name>": "..." },
+///   "buff_tooltip_<loader>_<mod>": { "<name>": "..." } }
+/// 键名与内核 buff_manager 的 buff_name / buff_tooltip 约定一致。
 /// 语言表变化时重建 Buff 的本地化 JSON 缓存。
 static void rebuild_buff_language_cache() {
     g_lua_buff_lang.clear();
@@ -222,74 +226,23 @@ static void rebuild_buff_language_cache() {
             }
         };
         emit("buff_name", names);
-        emit("buff_description", descs);
+        emit("buff_tooltip", descs);
         json += "}";
         g_lua_buff_lang[std::to_string(c)] = std::move(json);
     }
 }
 
-// 供内核显示 tooltip：按当前语言取名字/说明（UTF-8，生命周期由 entry 保证）
-static int g_display_culture = 0;
-
-/// 读游戏当前语言（Terraria.Localization.Language.ActiveCulture）
-static int current_culture() {
-    const patch_handle_t cls = patchlib_type_get_type("Terraria.Localization", "Language");
-    if (!cls)
-        return 0;
-    const patch_handle_t f = patchlib_type_get_field(cls, "ActiveCulture");
-    int c = 0;
-    if (f)
-        patchlib_field_get_value(f, nullptr, &c);
-    patchlib_free(f);
-    patchlib_free(cls);
-    return c;
-}
-
-/// 按当前语言返回 Buff 显示名；找不到时退回默认 name。
-static const char *lua_buff_display_name(terraria_buff_handle_t *current) {
-    LuaBuffEntry *e = buff_from_handle(current);
-    if (!e)
-        return nullptr;
-    int culture = g_display_culture;
-    if (culture <= 0)
-        culture = current_culture();
-    const auto it = e->lang.find(culture);
-    if (it != e->lang.end() && !it->second.first.empty())
-        return it->second.first.c_str();
-    if (!e->lang.empty() && !e->lang.begin()->second.first.empty())
-        return e->lang.begin()->second.first.c_str();
-    return e->name.c_str();
-}
-
-/// 按当前语言返回 Buff 描述；没有则返回 nullptr。
-static const char *lua_buff_display_description(terraria_buff_handle_t *current) {
-    LuaBuffEntry *e = buff_from_handle(current);
-    if (!e)
-        return nullptr;
-    int culture = g_display_culture;
-    if (culture <= 0)
-        culture = current_culture();
-    const auto it = e->lang.find(culture);
-    if (it != e->lang.end() && !it->second.second.empty())
-        return it->second.second.c_str();
-    if (!e->lang.empty() && !e->lang.begin()->second.second.empty())
-        return e->lang.begin()->second.second.c_str();
-    return nullptr;
-}
-
-/// 内核语言回调：记录当前 culture，刷新已注册 Buff 的显示文本，并返回本地化 JSON。
+/// 内核语言回调：语言切换后刷新 Lang 缓存，并返回本地化 JSON。
 static const char *lua_buff_language(const language_culture_t culture) {
-    if (static_cast<int>(culture) > 0) {
-        const bool changed = g_display_culture != static_cast<int>(culture);
-        g_display_culture = static_cast<int>(culture);
-        /* 语言确定后，把已注册 Buff 的显示文本重新拷进内核 */
-        if (changed) {
-            for (LuaBuffEntry *e : g_lua_buffs)
-                if (e && e->registered)
-                    terraria_buff_manager_refresh_display_text(&e->buff);
-        }
+    static int last_culture = 0;
+    const int current = static_cast<int>(culture);
+    if (current > 0 && current != last_culture) {
+        last_culture = current;
+        /* 内核用新语言重建 Lang._buffNameCache / _buffDescriptionCache。 */
+        if (terraria_buff_manager_refresh_display_text)
+            terraria_buff_manager_refresh_display_text(nullptr);
     }
-    const auto it = g_lua_buff_lang.find(std::to_string(static_cast<int>(culture)));
+    const auto it = g_lua_buff_lang.find(std::to_string(current));
     return it == g_lua_buff_lang.end() ? "{}" : it->second.c_str();
 }
 
@@ -420,11 +373,14 @@ static int l_buff_register(lua_State *L) {
     e->buff.buff_ops.init_static = nullptr;
     e->buff.buff_ops.apply = (e->apply_ref != LUA_NOREF) ? lua_buff_apply : nullptr;
     e->buff.buff_ops.update = (e->update_ref != LUA_NOREF) ? lua_buff_update : nullptr;
-    e->buff.display_name = nullptr;
-    e->buff.display_description = nullptr;
     e->buff.buff_ops.get_texture = lua_buff_get_texture;
-    e->buff.buff_ops.get_display_name = lua_buff_display_name;
-    e->buff.buff_ops.get_display_description = lua_buff_display_description;
+    e->buff.has_desc = false;
+    for (const auto &entry : e->lang) {
+        if (!entry.second.second.empty()) {
+            e->buff.has_desc = true;
+            break;
+        }
+    }
 
     if (!terraria_buff_manager_register_buff(&e->buff)) {
         LOG_ERROR("[mod.buff] {}: 注册失败", buff_name);

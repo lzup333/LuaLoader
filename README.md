@@ -13,7 +13,7 @@
 LuaLoader 是 TEFKernel 的一个 ModLoader：内核负责注入和底层 hook，LuaLoader 把内核的
 patchlib 能力封装成一张 `mod` 表交给脚本。
 
-- 📖 完整 API 参考：[`doc/api.md`](doc/api.md)
+- 📖 完整 API 参考：[`doc/api/README.md`](doc/api/README.md)
 - 🎨 图形界面：[`doc/gui.md`](doc/gui.md)
 
 ## 版本号规则
@@ -63,7 +63,7 @@ todo_list = { "setup" }   -- 启动时按顺序执行这些函数
 加载器只跑入口脚本；其它 `.lua` 用 `require("文件名")` 按需加载（`package.path` 已含 Mod 目录）。
 
 `Info.json` / `luamod.json` / `Manifest.json` 三个清单文件的完整模板和字段说明见
-[`doc/api.md` 的「最小 Mod」](doc/api.md#最小-mod)。
+[`doc/api/getting-started.md` 的「最小 Mod」](doc/api/getting-started.md#最小-mod)。
 
 ## 能力一览
 
@@ -79,7 +79,7 @@ todo_list = { "setup" }   -- 启动时按顺序执行这些函数
 | 原生按键 | `mod.controls.register{...}` | PC 注入游戏按键菜单；Android 原生触摸按钮 |
 | 联机同步 | `mod.net.*` | 服务端权威 RPC |
 
-用法都在 [`doc/api.md`](doc/api.md)，一个完整示例（每帧补满魔力）：
+用法都在 [`doc/api/README.md`](doc/api/README.md)，一个完整示例（每帧补满魔力）：
 
 ```lua
 -- LuaLoader 示范 Mod：魔力锁定（ManaLock 精简版）
