@@ -37,6 +37,13 @@ mod.npc.register{
         include_loot    = true,      -- true（默认）：同步 loot 到图鉴掉落列表
     },
     on_death = function(npc) end,    -- 死亡回调（别名 on_kill），先于 loot 执行
+    spawn = {                        -- 省略则不参与自然生成
+        weight = 1,                  -- 相对权重；0 禁止自然生成
+        time = "day",               -- "day" / "night"，或两者的数组；省略不限
+        depth = "surface",          -- surface / underground / cavern / underworld
+        biomes = { "forest" },      -- 群系列表，满足任意一项；省略不限
+        can_spawn = function(player) return true end, -- 可选附加条件
+    },
 }
 
 -- 取运行时 ID（已分配时返回 >= 697）
@@ -55,3 +62,5 @@ local drop = mod.npc.drop_item(23, x, y, 3)
 - `bestiary.tags` 填写 `Terraria.GameContent.Bestiary.SpawnConditionTags.SpawnConditions` 下各静态分组中的字段名（如 `Forest`、`Underground`、`DayTime`、`NightTime`）；
 - `loot` 在 NPC 死亡时按尸体中心掉落，支持 `id`/`item`/`name`、`count`/`stack`/`min`/`max`、`chance`（`0..1`）或 `chance_numerator`/`chance_denominator`；`on_death`（`on_kill`）先执行；
 - `defaults.boss = true` 时内核会自动补 `NPCID.Sets.BossHeadTextures`，Boss 血条与小地图图标随即可用。
+- 自然生成只在单人或服务端执行；`spawn.weight` 是进入自定义生成池的相对权重，不是每次刷怪检查的概率。原版全局刷怪速度、数量上限、环境快照和生成位置检查仍由 Terraria 管理。
+- `spawn.biomes` 支持 `forest`、`desert`、`snow`、`jungle`、`ocean`、`mushroom`、`hallow`、`corruption`、`crimson`、`meteor`、`dungeon`；多个深度或时间可用数组。`can_spawn` 返回 `false` 可临时排除该 NPC。

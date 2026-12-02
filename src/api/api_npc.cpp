@@ -37,6 +37,7 @@ struct LuaNpcEntry {
     int defaults_ref;
     int ai_ref;
     int on_death_ref;
+    int can_spawn_ref;
     std::vector<LuaNpcLoot> loot;
     std::map<int, std::pair<std::string, std::string>> lang; // culture -> {name, bestiary}
     patch_handle_t f_pos;
@@ -108,6 +109,20 @@ static void lua_npc_ai(terraria_npc_handle_t *current, patch_handle_t inst) {
     lua_rawgeti(L, LUA_REGISTRYINDEX, e->ai_ref);
     push_handle(L, inst);
     pcall_log(L, 1, 0, "mod.npc.ai");
+}
+
+static bool lua_npc_can_spawn(terraria_npc_handle_t *current, patch_handle_t player) {
+    LuaNpcEntry *e = npc_from_handle(current);
+    if (!e || e->can_spawn_ref == LUA_NOREF || !call_ctx_alive(e->L, e->owner))
+        return true;
+    lua_State *L = e->L;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, e->can_spawn_ref);
+    push_handle(L, player);
+    if (!pcall_log(L, 1, 1, "mod.npc.spawn.can_spawn"))
+        return false;
+    const bool allowed = lua_isnil(L, -1) || lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    return allowed;
 }
 
 /// NPC 死亡回调：先调用 Lua 的 on_death，再按注册的 loot 在尸体中心掉落物品。
@@ -247,6 +262,29 @@ static void read_npc_item_ref(lua_State *L, int idx, int *out_id, std::string *o
     }
 }
 
+struct SpawnMaskName { const char *name; uint32_t bit; };
+
+static uint32_t read_spawn_mask_value(lua_State *L, int index,
+                                      const SpawnMaskName *names, size_t count,
+                                      const char *field) {
+    uint32_t mask = 0;
+    const int abs = lua_absindex(L, index);
+    if (lua_type(L, abs) == LUA_TSTRING) {
+        const char *value = lua_tostring(L, abs);
+        for (size_t i = 0; i < count; ++i)
+            if (std::strcmp(value, names[i].name) == 0) return names[i].bit;
+        LOG_WARN("[mod.npc] spawn.{} 包含未知值 {}", field, value);
+    } else if (lua_istable(L, abs)) {
+        const int n = static_cast<int>(lua_rawlen(L, abs));
+        for (int i = 1; i <= n; ++i) {
+            lua_rawgeti(L, abs, i);
+            mask |= read_spawn_mask_value(L, -1, names, count, field);
+            lua_pop(L, 1);
+        }
+    }
+    return mask;
+}
+
 /// mod.npc.register{ ... } -> runtime_id
 /// 保存默认字段/回调/贴图/战利品，交给内核分配 NPC 运行时 ID。
 static int l_npc_register(lua_State *L) {
@@ -272,6 +310,7 @@ static int l_npc_register(lua_State *L) {
     e->defaults_ref = LUA_NOREF;
     e->ai_ref = LUA_NOREF;
     e->on_death_ref = LUA_NOREF;
+    e->can_spawn_ref = LUA_NOREF;
     e->f_pos = PATCH_NULL;
     e->f_width = PATCH_NULL;
     e->f_height = PATCH_NULL;
@@ -287,6 +326,47 @@ static int l_npc_register(lua_State *L) {
     // vanilla_ai：true = 原版 AI 先执行，再调用 ai
     lua_getfield(L, 1, "vanilla_ai");
     const bool vanilla_ai = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+
+    lua_getfield(L, 1, "spawn");
+    if (lua_istable(L, -1)) {
+        lua_getfield(L, -1, "weight");
+        e->npc.spawn_weight = static_cast<float>(luaL_optnumber(L, -1, 1.0));
+        lua_pop(L, 1);
+        if (e->npc.spawn_weight < 0.0f) e->npc.spawn_weight = 0.0f;
+
+        static const SpawnMaskName times[] = {
+            {"day", TEF_NPC_SPAWN_DAY}, {"night", TEF_NPC_SPAWN_NIGHT},
+        };
+        static const SpawnMaskName depths[] = {
+            {"surface", TEF_NPC_SPAWN_SURFACE},
+            {"underground", TEF_NPC_SPAWN_UNDERGROUND},
+            {"cavern", TEF_NPC_SPAWN_CAVERN},
+            {"underworld", TEF_NPC_SPAWN_UNDERWORLD},
+        };
+        static const SpawnMaskName biomes[] = {
+            {"forest", TEF_NPC_SPAWN_FOREST}, {"desert", TEF_NPC_SPAWN_DESERT},
+            {"snow", TEF_NPC_SPAWN_SNOW}, {"jungle", TEF_NPC_SPAWN_JUNGLE},
+            {"ocean", TEF_NPC_SPAWN_OCEAN}, {"mushroom", TEF_NPC_SPAWN_MUSHROOM},
+            {"hallow", TEF_NPC_SPAWN_HALLOW}, {"corruption", TEF_NPC_SPAWN_CORRUPTION},
+            {"crimson", TEF_NPC_SPAWN_CRIMSON}, {"meteor", TEF_NPC_SPAWN_METEOR},
+            {"dungeon", TEF_NPC_SPAWN_DUNGEON},
+        };
+        lua_getfield(L, -1, "time");
+        e->npc.spawn_time = read_spawn_mask_value(L, -1, times, 2, "time");
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "depth");
+        e->npc.spawn_depth = read_spawn_mask_value(L, -1, depths, 4, "depth");
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "biomes");
+        e->npc.spawn_biomes = read_spawn_mask_value(L, -1, biomes, 11, "biomes");
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "can_spawn");
+        if (lua_isfunction(L, -1))
+            e->can_spawn_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+        else
+            lua_pop(L, 1);
+    }
     lua_pop(L, 1);
 
     lua_getfield(L, 1, "frames");
@@ -497,6 +577,7 @@ static int l_npc_register(lua_State *L) {
     e->npc.npc_ops.get_texture = lua_npc_get_texture;
     e->npc.npc_ops.get_boss_head = lua_npc_get_boss_head;
     e->npc.npc_ops.on_death = (e->on_death_ref != LUA_NOREF) ? lua_npc_on_death : nullptr;
+    e->npc.npc_ops.can_spawn = (e->can_spawn_ref != LUA_NOREF) ? lua_npc_can_spawn : nullptr;
     if (!e->loot.empty())
         e->npc.npc_ops.on_death = lua_npc_on_death;
 
@@ -516,6 +597,8 @@ static int l_npc_register(lua_State *L) {
             luaL_unref(L, LUA_REGISTRYINDEX, e->ai_ref);
         if (e->on_death_ref != LUA_NOREF)
             luaL_unref(L, LUA_REGISTRYINDEX, e->on_death_ref);
+        if (e->can_spawn_ref != LUA_NOREF)
+            luaL_unref(L, LUA_REGISTRYINDEX, e->can_spawn_ref);
         unref_default_values(L, e->defaults);
         patchlib_free(e->f_pos);
         patchlib_free(e->f_width);
@@ -619,6 +702,8 @@ void unregister_npcs(lua_mod_handle_t *handle) {
                 luaL_unref(handle->L, LUA_REGISTRYINDEX, e->ai_ref);
             if (e->on_death_ref != LUA_NOREF)
                 luaL_unref(handle->L, LUA_REGISTRYINDEX, e->on_death_ref);
+            if (e->can_spawn_ref != LUA_NOREF)
+                luaL_unref(handle->L, LUA_REGISTRYINDEX, e->can_spawn_ref);
             unref_default_values(handle->L, e->defaults);
         }
         patchlib_free(e->f_pos);
