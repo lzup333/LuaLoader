@@ -10,7 +10,12 @@
 | `mod.mod_dir` | 入口脚本所在目录（`require` 搜索根） |
 | `mod.private_dir` | 私有数据目录，文件 API 的根 |
 
-`mod.meta` 可覆盖包内元信息：`{ pkg_id, version, version_code, api_version }`。
+`mod` 是加载器注入的全局 API 表，也是生命周期函数收到的唯一参数。Mod 身份来自
+`Info.json.pkgId` / TEFKernel 清单，脚本不能覆盖；`mod.meta` 已移除。
+
+生命周期由入口脚本返回 `{ init, on_save, on_gui }`。`on_save(mod)` 在原版玩家文件保存完成后
+调用；Mod 可在其中使用文件 API 写入自己的私有目录，也可以只执行日志等操作。LuaLoader
+不会替 Mod 选择数据格式或保存位置。
 
 ## 日志
 

@@ -201,12 +201,12 @@ hook:remove()
 ```lua
 local stat_mana, stat_mana_max
 
-function lock_mana(instance)                            -- instance = 这个 Player
+local function lock_mana(instance)                      -- instance = 这个 Player
     local max = mod.patch.get_field_value(stat_mana_max, instance, "int32")
     mod.patch.set_field_value(stat_mana, instance, max, "int32")
 end
 
-function setup()
+local function setup()
     local player = mod.patch.get_type("Terraria", "Player")
     stat_mana     = mod.patch.get_field(player, "statMana")
     stat_mana_max = mod.patch.get_field(player, "statManaMax")
@@ -215,7 +215,7 @@ function setup()
         { postfix = lock_mana })
 end
 
-todo_list = { "setup" }
+return { init = setup }
 ```
 
 ## 句柄生命周期

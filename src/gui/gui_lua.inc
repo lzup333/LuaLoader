@@ -2,14 +2,14 @@
 // Lua GUI 函数
 //
 // 这里实现 mod.gui.*：所有函数都直接操作当前 SpriteBatch/窗口状态，
-// 由 gui_hook.inc 的 render() 在每帧调用 mod.on_gui()。
+// 由 gui_hook.inc 的 render() 在每帧调用生命周期 on_gui(mod)。
 // 坐标均为窗口内相对坐标；越界/非有限数会被拒绝。
 // ====================================================================
 
 /// 当前 mod.gui.* 调用所属的 Mod。
 ///
 /// register_api 会把 Mod 句柄作为 upvalue 注入每个函数，因此窗口控制
-/// （hide/show/set_visible/set_pos/...）在 on_gui 之外（setup、按键回调、
+/// （hide/show/set_visible/set_pos/...）在 on_gui 之外（init、按键回调、
 /// 定时器等）调用同样有效；拿不到 upvalue 时退回旧的 on_gui 上下文。
 lua_mod_handle_t *gui_owner(lua_State *L) {
     return static_cast<lua_mod_handle_t *>(lua_touserdata(L, lua_upvalueindex(1)));

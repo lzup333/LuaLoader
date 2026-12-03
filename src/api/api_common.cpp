@@ -108,6 +108,77 @@ void unref_default_values(lua_State *L, std::vector<LuaItemFieldValue> &defaults
     }
 }
 
+static bool content_metadata_key(const char *key, const char *const *metadata,
+                                 const size_t metadata_count) {
+    for (size_t i = 0; i < metadata_count; ++i)
+        if (std::strcmp(key, metadata[i]) == 0)
+            return true;
+    return false;
+}
+
+void validate_content_keys(lua_State *L, const int table_index, const char *api_name,
+                           const char *content_name, const char *const *allowed,
+                           const size_t allowed_count) {
+    const int table = lua_absindex(L, table_index);
+    lua_pushnil(L);
+    while (lua_next(L, table)) {
+        if (lua_type(L, -2) != LUA_TSTRING)
+            luaL_error(L, "%s(%s): 属性名必须是字符串", api_name, content_name);
+        const char *key = lua_tostring(L, -2);
+        if (!content_metadata_key(key, allowed, allowed_count))
+            luaL_error(L, "%s(%s): 不认识的属性 %s", api_name, content_name, key);
+        lua_pop(L, 1);
+    }
+}
+
+void read_flat_content_fields(lua_State *L, const int table_index,
+                              const char *terraria_class, const char *api_name,
+                              const char *content_name,
+                              const char *const *metadata,
+                              const size_t metadata_count,
+                              std::vector<LuaItemFieldValue> &out) {
+    const int table = lua_absindex(L, table_index);
+    const patch_handle_t cls = patchlib_type_get_type("Terraria", terraria_class);
+    if (!patchlib_is_valid(cls))
+        luaL_error(L, "%s(%s): 找不到 Terraria.%s", api_name, content_name,
+                   terraria_class);
+
+    lua_pushnil(L);
+    while (lua_next(L, table)) {
+        if (lua_type(L, -2) != LUA_TSTRING) {
+            patchlib_free(cls);
+            luaL_error(L, "%s(%s): 属性名必须是字符串", api_name, content_name);
+        }
+        const char *key = lua_tostring(L, -2);
+        if (content_metadata_key(key, metadata, metadata_count)) {
+            lua_pop(L, 1);
+            continue;
+        }
+
+        const patch_handle_t field = patchlib_type_get_field(cls, key);
+        if (!patchlib_is_valid(field)) {
+            patchlib_free(field);
+            patchlib_free(cls);
+            luaL_error(L, "%s(%s): %s 上不存在字段 %s", api_name,
+                       content_name, terraria_class, key);
+        }
+        const patch_type_t type = patchlib_field_get_type(field);
+        uint64_t value = 0;
+        if (!try_read_patch_value(L, -1, type, &value)) {
+            patchlib_free(field);
+            patchlib_free(cls);
+            luaL_error(L, "%s(%s): 字段 %s 的值类型不匹配", api_name,
+                       content_name, key);
+        }
+        out.push_back({field, type, value, ref_default_value(L, -1, type)});
+        lua_pop(L, 1);
+    }
+    /* 字段句柄要随注册项存活；桌面端不能提前释放其 class。 */
+#if defined(__ANDROID__)
+    patchlib_free(cls);
+#endif
+}
+
 void push_handle(lua_State *L, const patch_handle_t h) {
     if (h) {
         lua_pushlightuserdata(L, h);

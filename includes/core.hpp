@@ -45,6 +45,9 @@ ml_result_t cleanup_ml(ml_entry_t *ml_entry);
 
 const ml_info_t *get_info();
 
-/// 依次调用所有 Mod 的 mod.on_gui（每帧渲染）
+/// 依次调用所有 Mod 生命周期表的 on_gui(mod)（每帧渲染）
 void call_all_on_gui();
+
+/// 玩家存档完成后依次调用所有 Mod 生命周期表的 on_save(mod)
+void call_all_on_save();
 } // namespace lualoader::core

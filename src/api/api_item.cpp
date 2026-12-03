@@ -12,8 +12,8 @@ namespace lualoader::lua_api {
 //     texture   = "sword.png",             -- PNG，相对 Resources/Image 或 lib/Image
 //     tooltip   = true,                    -- 是否显示简介
 //     sacrifice = 1,                       -- 研究所需数量（0 = 不可研究）
-//     defaults  = { damage=25, useTime=20, ... },   -- 或 function(item) end
-//                 -- defaults.shoot 可写弹幕名（字符串），运行时解析 runtime_id
+//     damage=25, useTime=20, useStyle=1, autoReuse=true,
+//     shoot="my_projectile", -- 字符串会在 SetDefaults 时解析 runtime_id
 //     can_use   = function(player, item, ignore) return true end,
 //     language  = { en = {name=,tooltip=}, zh = {...} },
 //     recipe    = { result=1, materials={{id=9,count=10}}, station=18 },
@@ -27,7 +27,6 @@ struct LuaItemEntry {
     lua_State *L;
     std::string name;
     std::vector<LuaItemFieldValue> defaults;
-    int defaults_ref;
     int can_use_ref;
     int use_ref;
     std::string texture_path;
@@ -41,8 +40,10 @@ struct LuaItemEntry {
     int recipe_station;
     std::map<int, std::pair<std::string, std::string>> lang;
     patch_handle_t use_sound; // SoundID.ItemN 的 LegacySoundStyle 对象
-    std::string deferred_shoot_name; // defaults.shoot 写成弹幕名时，SetDefaults 阶段解析
+    std::string deferred_shoot_name; // 顶层 shoot 写成弹幕名时，SetDefaults 阶段解析
     patch_handle_t f_shoot;          // Item.shoot 字段（延迟解析用）
+    std::string deferred_create_tile_name;
+    patch_handle_t f_create_tile;
     std::string equip_slot;   // back / front / neck / ...
     std::string equip_texture_path;
     std::vector<unsigned char> equip_pixels;
@@ -169,11 +170,19 @@ static void lua_item_set_defaults(terraria_item_handle_t *current, const patch_h
             item_field_write(e->f_shoot, inst, PATCH_INT32, &value);
         }
     }
-    if (e->defaults_ref != LUA_NOREF && call_ctx_alive(e->L, e->owner)) {
-        lua_State *L = e->L;
-        lua_rawgeti(L, LUA_REGISTRYINDEX, e->defaults_ref);
-        push_handle(L, inst);
-        pcall_log(L, 1, 0, "mod.item.defaults"); // pcall_log already consumes errors
+    if (!e->deferred_create_tile_name.empty()) {
+        if (!patchlib_is_valid(e->f_create_tile)) {
+            patch_handle_t cls = patchlib_type_get_type("Terraria", "Item");
+            if (patchlib_is_valid(cls)) {
+                e->f_create_tile = patchlib_type_get_field(cls, "createTile");
+                patchlib_free(cls);
+            }
+        }
+        if (patchlib_is_valid(e->f_create_tile)) {
+            const int id = find_tile_runtime_id(e->owner, e->deferred_create_tile_name);
+            const int value = id >= 0 ? id : -1;
+            item_field_write(e->f_create_tile, inst, PATCH_INT32, &value);
+        }
     }
 
     /* 外观饰品：把 Item.<slot>Slot 指向预留下的槽位，并懒加载贴图 */
@@ -515,8 +524,8 @@ static int l_item_register(lua_State *L) {
     e->owner = handle;
     e->L = L;
     e->name = item_name;
-    e->defaults_ref = LUA_NOREF;
     e->f_shoot = PATCH_NULL;
+    e->f_create_tile = PATCH_NULL;
     e->can_use_ref = LUA_NOREF;
     e->use_ref = LUA_NOREF;
     e->use_sound = PATCH_NULL;
@@ -587,54 +596,45 @@ static int l_item_register(lua_State *L) {
     }
     lua_pop(L, 1);
 
-    // defaults：表格（声明式）或函数
-    lua_getfield(L, 1, "defaults");
-    if (lua_isfunction(L, -1)) {
-        e->defaults_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    } else {
-        if (lua_istable(L, -1)) {
-            const patch_handle_t item_class = patchlib_type_get_type("Terraria", "Item");
-            if (patchlib_is_valid(item_class)) {
-                lua_pushnil(L);
-                while (lua_next(L, -2)) {
-                    if (lua_type(L, -2) == LUA_TSTRING) {
-                        const char *fname = lua_tostring(L, -2);
-                        // shoot 允许写弹幕名：注册阶段 runtime_id 还没分配，
-                        // 真正写入推迟到 SetDefaults。
-                        if (strcmp(fname, "shoot") == 0 &&
-                            lua_type(L, -1) == LUA_TSTRING) {
-                            e->deferred_shoot_name = lua_tostring(L, -1);
-                            lua_pop(L, 1);
-                            continue;
-                        }
-                        const patch_handle_t f = patchlib_type_get_field(item_class, fname);
-                        if (patchlib_is_valid(f)) {
-                            const patch_type_t t = patchlib_field_get_type(f);
-                            uint64_t v = 0;
-                            if (try_read_patch_value(L, -1, t, &v)) {
-                                e->defaults.push_back({f, t, v, ref_default_value(L, -1, t)});
-                            } else {
-                                LOG_WARN("[mod.item] {}: 字段 {} 值类型不匹配，已忽略", item_name, fname);
-                            }
-                        } else {
-                            patchlib_free(f);
-                            // 1.4.6 移除了 Item.width / height；旧 Mod 的 defaults
-                            // 不应因此注册失败/刷“字段拼错”的日志。
-                            if (!strcmp(fname, "width") || !strcmp(fname, "height"))
-                                LOG_WARN("[mod.item] {}: 1.4.6 起 Item.{} 已移除，该设置将被忽略",
-                                         item_name, fname);
-                            else
-                                LOG_WARN("[mod.item] {}: 找不到 Item 字段 {}", item_name, fname);
-                        }
-                    }
-                    lua_pop(L, 1);
-                }
-            }
-            // 只释放类句柄；字段句柄保存在 defaults 中，注销时释放。
-            patchlib_free(item_class);
+    // shoot 可写本 Mod 弹幕名；其余 Item 字段统一由顶层字段解析器处理。
+    lua_getfield(L, 1, "shoot");
+    const bool named_shoot = lua_type(L, -1) == LUA_TSTRING;
+    if (named_shoot)
+        e->deferred_shoot_name = lua_tostring(L, -1);
+    lua_pop(L, 1);
+    lua_getfield(L, 1, "create_tile");
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) == LUA_TSTRING) {
+            e->deferred_create_tile_name = lua_tostring(L, -1);
+            lua_pop(L, 1);
+        } else {
+            lua_getfield(L, 1, "createTile");
+            const bool has_create_tile = !lua_isnil(L, -1);
+            lua_pop(L, 1);
+            if (!has_create_tile)
+                lua_setfield(L, 1, "createTile");
+            else
+                lua_pop(L, 1);
         }
+    } else {
         lua_pop(L, 1);
     }
+    static const char *const metadata_with_shoot[] = {
+        "name", "texture", "tooltip", "sacrifice", "prefixes", "can_use",
+        "language", "recipe", "equip", "animation", "use_sound", "use", "on_use", "shoot",
+        "create_tile",
+    };
+    static const char *const metadata_without_shoot[] = {
+        "name", "texture", "tooltip", "sacrifice", "prefixes", "can_use",
+        "language", "recipe", "equip", "animation", "use_sound", "use", "on_use",
+        "create_tile",
+    };
+    const char *const *metadata = named_shoot ? metadata_with_shoot : metadata_without_shoot;
+    const size_t metadata_count = named_shoot
+        ? sizeof(metadata_with_shoot) / sizeof(metadata_with_shoot[0])
+        : sizeof(metadata_without_shoot) / sizeof(metadata_without_shoot[0]);
+    read_flat_content_fields(L, 1, "Item", "mod.item.register",
+                             item_name.c_str(), metadata, metadata_count, e->defaults);
 
     // prefixes：声明可重铸的词缀池（不写 = 不可重铸）
     //   sword/melee → 1, spear → 2, gun/bow/ranged → 3, magic → 4,
@@ -870,14 +870,13 @@ static int l_item_register(lua_State *L) {
 
     if (!terraria_item_manager_register_item(&e->item)) {
         LOG_ERROR("[mod.item] {}: 注册失败", item_name);
-        if (e->defaults_ref != LUA_NOREF)
-            luaL_unref(L, LUA_REGISTRYINDEX, e->defaults_ref);
         if (e->can_use_ref != LUA_NOREF)
             luaL_unref(L, LUA_REGISTRYINDEX, e->can_use_ref);
         if (e->use_ref != LUA_NOREF)
             luaL_unref(L, LUA_REGISTRYINDEX, e->use_ref);
         unref_default_values(L, e->defaults);
         if (patchlib_is_valid(e->f_shoot)) patchlib_free(e->f_shoot);
+        if (patchlib_is_valid(e->f_create_tile)) patchlib_free(e->f_create_tile);
         if (patchlib_is_valid(e->use_sound))
             patchlib_free(e->use_sound);
         delete e;
@@ -945,14 +944,13 @@ void unregister_items(lua_mod_handle_t *handle) {
         if (e->registered)
             terraria_item_manager_unregister_item(&e->item);
         if (handle->L) {
-            if (e->defaults_ref != LUA_NOREF)
-                luaL_unref(handle->L, LUA_REGISTRYINDEX, e->defaults_ref);
             if (e->can_use_ref != LUA_NOREF)
                 luaL_unref(handle->L, LUA_REGISTRYINDEX, e->can_use_ref);
             if (e->use_ref != LUA_NOREF)
                 luaL_unref(handle->L, LUA_REGISTRYINDEX, e->use_ref);
             unref_default_values(handle->L, e->defaults);
             if (patchlib_is_valid(e->f_shoot)) patchlib_free(e->f_shoot);
+            if (patchlib_is_valid(e->f_create_tile)) patchlib_free(e->f_create_tile);
         }
         if (patchlib_is_valid(e->use_sound))
             patchlib_free(e->use_sound);

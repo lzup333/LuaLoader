@@ -27,7 +27,7 @@ LuaLoader 使用 `主.次.修.补` 四段版本号：
 | 第三位 | 一般 bug 修复 |
 | 第四位 | 轻微故障 / 轻微修复 / 适配升级 |
 
-> 当前版本：**3.2.3.0**
+> 当前版本：**4.0.0.0**
 
 > 💡 **写内容型 Mod 推荐配合 [LuaModQuickAPI](https://github.com/lzup333/LuaModQuickAPI) 使用。**
 > 它在 LuaLoader 的 `mod.patch` / `mod.item` / `mod.projectile` / `mod.buff` / `mod.npc` 之上，
@@ -48,22 +48,23 @@ my_mod/
         └── main.lua
 ```
 
-`main.lua`：
+`main.lua` 必须返回生命周期表：
 
 ```lua
-mod.meta = { pkg_id = "lzup.lua.hello", version = "1.0.0" }
-
-function setup()
-    mod.info("hello from " .. mod.id)
-end
-
-todo_list = { "setup" }   -- 启动时按顺序执行这些函数
+return {
+    init = function(ctx)
+        ctx.info("hello from " .. ctx.id)
+    end,
+    on_save = function(ctx)
+        ctx.info("player saved")
+    end,
+}
 ```
 
 加载器只跑入口脚本；其它 `.lua` 用 `require("文件名")` 按需加载（`package.path` 已含 Mod 目录）。
 
 `Info.json` / `luamod.json` / `Manifest.json` 三个清单文件的完整模板和字段说明见
-[`doc/api/getting-started.md` 的「最小 Mod」](doc/api/getting-started.md#最小-mod)。
+[`doc/api/getting-started.md` 的「最小目录」](doc/api/getting-started.md#最小目录)。
 
 ## 能力一览
 
@@ -71,7 +72,7 @@ todo_list = { "setup" }   -- 启动时按顺序执行这些函数
 |---|---|---|
 | 日志 | `mod.info/warn/error/...` | 输出到内核日志 |
 | 文件 | `mod.read_file/write_file/file_exists` | 限 `mod.private_dir` 内 |
-| 图形界面 | `mod.on_gui` + `mod.gui.*` | 定义 `on_gui` 即得一个可拖动窗口 |
+| 图形界面 | 生命周期 `on_gui` + `mod.gui.*` | 定义 `on_gui` 即得一个可拖动窗口 |
 | 反射 | `mod.patch.*` | 类型/字段/方法/数组/钩子，全部内核能力 |
 | 自定义物品 | `mod.item.register{...}` | 贴图 + 本地化 + 合成表 |
 | 自定义弹幕 | `mod.projectile.register{...}` | 贴图 + AI + 帧图 |
@@ -85,8 +86,6 @@ todo_list = { "setup" }   -- 启动时按顺序执行这些函数
 -- LuaLoader 示范 Mod：魔力锁定（ManaLock 精简版）
 -- 每帧在原版逻辑执行完后，把玩家当前魔力补满。
 
-mod.meta = { pkg_id = "lzup.lua.manalock", version = "1.0.0" }
-
 local stat_mana
 local stat_mana_max
 
@@ -96,7 +95,7 @@ function lock_mana(instance)
     mod.patch.set_field_value(stat_mana, instance, max, "int32")
 end
 
-function setup()
+local function setup()
     local player = mod.patch.get_type("Terraria", "Player")
     stat_mana = mod.patch.get_field(player, "statMana")
     stat_mana_max = mod.patch.get_field(player, "statManaMax")
@@ -105,7 +104,7 @@ function setup()
     mod.patch.install_hook(mod.patch.get_method(player, "ResetEffects", 0), { postfix = lock_mana })
 end
 
-todo_list = { "setup" }
+return { init = setup }
 ```
 
 ## 平台与构建

@@ -2,6 +2,8 @@
 
 > [← API 索引](README.md)
 
+注册表只接受本页列出的顶层属性；未知属性会让注册立即失败。
+
 ```lua
 local tid = mod.tile.register{
     name           = "purple_ore",    -- 必填，同 Mod 内唯一

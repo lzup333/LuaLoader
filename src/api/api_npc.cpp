@@ -10,9 +10,8 @@ namespace lualoader::lua_api {
 //     name     = "my_slime",
 //     texture  = "slime.png",
 //     frames   = 1,
-//     defaults = { width=32, height=32, lifeMax=100, damage=10, ... },
+//     width=32, height=32, lifeMax=100, damage=10,
 //     language = { en = { name = "My Slime", bestiary = "..." }, zh = { ... } },
-//     bestiary = { kind = "enemy", stars = 2, tags = {"Forest", "DayTime"}, ... },
 //     ai       = function(npc) end,
 //   } -> runtime_id | nil
 //
@@ -34,7 +33,6 @@ struct LuaNpcEntry {
     lua_State *L;
     std::string name;
     std::vector<LuaItemFieldValue> defaults;
-    int defaults_ref;
     int ai_ref;
     int on_death_ref;
     int can_spawn_ref;
@@ -91,12 +89,6 @@ static void lua_npc_set_defaults(terraria_npc_handle_t *current, patch_handle_t 
             patchlib_field_set_value(f_hit, inst, &e->hit_sound);
         if (patchlib_is_valid(e->death_sound) && patchlib_is_valid(f_death))
             patchlib_field_set_value(f_death, inst, &e->death_sound);
-    }
-    if (e->defaults_ref != LUA_NOREF && call_ctx_alive(e->L, e->owner)) {
-        lua_State *L = e->L;
-        lua_rawgeti(L, LUA_REGISTRYINDEX, e->defaults_ref);
-        push_handle(L, inst);
-        pcall_log(L, 1, 0, "mod.npc.defaults");
     }
 }
 
@@ -307,7 +299,6 @@ static int l_npc_register(lua_State *L) {
     e->owner = handle;
     e->L = L;
     e->name = npc_name;
-    e->defaults_ref = LUA_NOREF;
     e->ai_ref = LUA_NOREF;
     e->on_death_ref = LUA_NOREF;
     e->can_spawn_ref = LUA_NOREF;
@@ -375,38 +366,13 @@ static int l_npc_register(lua_State *L) {
     if (e->npc.frames < 0)
         e->npc.frames = 0;
 
-    // defaults：表格或函数
-    lua_getfield(L, 1, "defaults");
-    if (lua_isfunction(L, -1)) {
-        e->defaults_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    } else {
-        if (lua_istable(L, -1)) {
-            const patch_handle_t npc_class = patchlib_type_get_type("Terraria", "NPC");
-            if (patchlib_is_valid(npc_class)) {
-                lua_pushnil(L);
-                while (lua_next(L, -2)) {
-                    if (lua_type(L, -2) == LUA_TSTRING) {
-                        const char *fname = lua_tostring(L, -2);
-                        const patch_handle_t f = patchlib_type_get_field(npc_class, fname);
-                        if (patchlib_is_valid(f)) {
-                            const patch_type_t t = patchlib_field_get_type(f);
-                            uint64_t v = 0;
-                            if (try_read_patch_value(L, -1, t, &v))
-                                e->defaults.push_back({f, t, v, ref_default_value(L, -1, t)});
-                            else
-                                LOG_WARN("[mod.npc] {}: 字段 {} 值类型不匹配，已忽略", npc_name, fname);
-                        } else {
-                            patchlib_free(f);
-                            LOG_WARN("[mod.npc] {}: 找不到 NPC 字段 {}", npc_name, fname);
-                        }
-                    }
-                    lua_pop(L, 1);
-                }
-            }
-            /* field 句柄已存进 defaults；桌面端不能释放其 class */
-        }
-        lua_pop(L, 1);
-    }
+    static const char *const metadata[] = {
+        "name", "texture", "boss_head", "frames", "hit_sound", "death_sound",
+        "ai", "vanilla_ai", "language", "loot", "on_death", "on_kill", "spawn",
+    };
+    read_flat_content_fields(L, 1, "NPC", "mod.npc.register",
+                             npc_name.c_str(), metadata,
+                             sizeof(metadata) / sizeof(metadata[0]), e->defaults);
 
     lua_getfield(L, 1, "ai");
     if (lua_isfunction(L, -1))
@@ -591,8 +557,6 @@ static int l_npc_register(lua_State *L) {
 
     if (!terraria_npc_manager_register_npc(&e->npc)) {
         LOG_ERROR("[mod.npc] {}: 注册失败", npc_name);
-        if (e->defaults_ref != LUA_NOREF)
-            luaL_unref(L, LUA_REGISTRYINDEX, e->defaults_ref);
         if (e->ai_ref != LUA_NOREF)
             luaL_unref(L, LUA_REGISTRYINDEX, e->ai_ref);
         if (e->on_death_ref != LUA_NOREF)
@@ -696,8 +660,6 @@ void unregister_npcs(lua_mod_handle_t *handle) {
         if (patchlib_is_valid(e->hit_sound)) patchlib_free(e->hit_sound);
         if (patchlib_is_valid(e->death_sound)) patchlib_free(e->death_sound);
         if (handle->L) {
-            if (e->defaults_ref != LUA_NOREF)
-                luaL_unref(handle->L, LUA_REGISTRYINDEX, e->defaults_ref);
             if (e->ai_ref != LUA_NOREF)
                 luaL_unref(handle->L, LUA_REGISTRYINDEX, e->ai_ref);
             if (e->on_death_ref != LUA_NOREF)

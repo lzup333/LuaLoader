@@ -9,7 +9,7 @@ namespace lualoader::lua_api {
 //     name      = "test_orb",           -- 内部名（同 Mod 内唯一，必填）
 //     texture   = "orb.png",            -- PNG，相对 Resources/Image 或 lib/Image
 //     no_ai     = false,                -- true = 不接管 AI（沿用原版 aiStyle）
-//     defaults  = { damage=10, ... },   -- 或 function(projectile) end
+//     width=16, height=16, damage=10, timeLeft=300,
 //     ai        = function(projectile) end,  -- 每帧；装了 ai 则跳过原版 AI
 //   } -> runtime_id | nil
 // ========================================================================
@@ -21,7 +21,6 @@ struct LuaProjectileEntry {
     lua_State *L;
     std::string name;
     std::vector<LuaItemFieldValue> defaults;
-    int defaults_ref;
     int ai_ref;
     int on_kill_ref;
     int hit_npc_ref;
@@ -50,12 +49,6 @@ static void lua_projectile_set_defaults(terraria_projectile_handle_t *current, c
     for (const auto &d : e->defaults)
         if (patchlib_is_valid(d.field))
             item_field_write(d.field, inst, d.type, &d.value);
-    if (e->defaults_ref != LUA_NOREF && call_ctx_alive(e->L, e->owner)) {
-        lua_State *L = e->L;
-        lua_rawgeti(L, LUA_REGISTRYINDEX, e->defaults_ref);
-        push_handle(L, inst);
-        pcall_log(L, 1, 0, "mod.projectile.defaults");
-    }
 }
 
 /// Projectile.AI 回调：每帧调用 Lua 的 mod.projectile.ai(p)。
@@ -192,7 +185,6 @@ static int l_projectile_register(lua_State *L) {
     e->owner = handle;
     e->L = L;
     e->name = proj_name;
-    e->defaults_ref = LUA_NOREF;
     e->ai_ref = LUA_NOREF;
     e->on_kill_ref = LUA_NOREF;
     e->hit_npc_ref = LUA_NOREF;
@@ -220,39 +212,14 @@ static int l_projectile_register(lua_State *L) {
     if (e->projectile.frames < 0)
         e->projectile.frames = 0;
 
-    // defaults：表格（声明式）或函数
-    lua_getfield(L, 1, "defaults");
-    if (lua_isfunction(L, -1)) {
-        e->defaults_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    } else {
-        if (lua_istable(L, -1)) {
-            const patch_handle_t proj_class = patchlib_type_get_type("Terraria", "Projectile");
-            if (patchlib_is_valid(proj_class)) {
-                lua_pushnil(L);
-                while (lua_next(L, -2)) {
-                    if (lua_type(L, -2) == LUA_TSTRING) {
-                        const char *fname = lua_tostring(L, -2);
-                        const patch_handle_t f = patchlib_type_get_field(proj_class, fname);
-                        if (patchlib_is_valid(f)) {
-                            const patch_type_t t = patchlib_field_get_type(f);
-                            uint64_t v = 0;
-                            if (try_read_patch_value(L, -1, t, &v)) {
-                                e->defaults.push_back({f, t, v, ref_default_value(L, -1, t)});
-                            } else {
-                                LOG_WARN("[mod.projectile] {}: 字段 {} 值类型不匹配，已忽略", proj_name, fname);
-                            }
-                        } else {
-                            patchlib_free(f);
-                            LOG_WARN("[mod.projectile] {}: 找不到 Projectile 字段 {}", proj_name, fname);
-                        }
-                    }
-                    lua_pop(L, 1);
-                }
-            }
-            /* field 句柄已存进 defaults；桌面端不能释放其 class */
-        }
-        lua_pop(L, 1);
-    }
+    static const char *const metadata[] = {
+        "name", "texture", "no_ai", "vanilla_ai", "frames", "ai",
+        "on_kill", "kill", "on_hit_npc", "hit_npc", "on_hit_player",
+        "hit_player", "on_tile_collide", "tile_collide",
+    };
+    read_flat_content_fields(L, 1, "Projectile", "mod.projectile.register",
+                             proj_name.c_str(), metadata,
+                             sizeof(metadata) / sizeof(metadata[0]), e->defaults);
 
     // ai：每帧回调（返回后内核跳过原版 AI）
     lua_getfield(L, 1, "ai");
@@ -336,8 +303,6 @@ static int l_projectile_register(lua_State *L) {
 
     if (!terraria_projectile_manager_register_projectile(&e->projectile)) {
         LOG_ERROR("[mod.projectile] {}: 注册失败", proj_name);
-        if (e->defaults_ref != LUA_NOREF)
-            luaL_unref(L, LUA_REGISTRYINDEX, e->defaults_ref);
         if (e->ai_ref != LUA_NOREF)
             luaL_unref(L, LUA_REGISTRYINDEX, e->ai_ref);
         if (e->on_kill_ref != LUA_NOREF)
@@ -399,8 +364,6 @@ void unregister_projectiles(lua_mod_handle_t *handle) {
         if (e->registered)
             terraria_projectile_manager_unregister_projectile(&e->projectile);
         if (handle->L) {
-            if (e->defaults_ref != LUA_NOREF)
-                luaL_unref(handle->L, LUA_REGISTRYINDEX, e->defaults_ref);
             if (e->ai_ref != LUA_NOREF)
                 luaL_unref(handle->L, LUA_REGISTRYINDEX, e->ai_ref);
             if (e->on_kill_ref != LUA_NOREF)

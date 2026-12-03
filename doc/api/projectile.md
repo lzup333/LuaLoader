@@ -9,8 +9,8 @@ mod.projectile.register{
     frames  = 0,                  -- 竖向帧图帧数；0 = 单帧整图
     no_ai     = false,            -- true：不接管 AI，沿用 aiStyle
     vanilla_ai= false,            -- true：原版 AI 先跑，再调 ai
-    defaults = { width = 16, height = 16, damage = 18, timeLeft = 300,
-                 friendly = true, aiStyle = 0 },
+    width = 16, height = 16, damage = 18, timeLeft = 300,
+    friendly = true, aiStyle = 0,
     ai = function(p) end,         -- 写了 ai 默认跳过原版 AI
 
     on_hit_npc      = function(p, npc, damage, dir, crit) end,          -- 命中 NPC
@@ -19,6 +19,8 @@ mod.projectile.register{
     on_kill         = function(p) end,                                  -- 销毁
 }
 ```
+
+`Terraria.Projectile` 的实例字段直接写在注册表顶层；未知字段或值类型不符会让注册立即失败。
 
 事件回调（都是可选的）：
 

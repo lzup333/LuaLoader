@@ -1,8 +1,8 @@
-# 原生 GUI（`mod.gui` / `mod.on_gui`）
+# 原生 GUI（`mod.gui` / 生命周期 `on_gui`）
 
 ## 多窗口（推荐）
 
-旧版 `mod.on_gui` 每个 Mod 只有一个窗口。需要多个面板时用 `mod.gui.window{...}`：
+生命周期 `on_gui` 每个 Mod 只有一个默认窗口。需要多个面板时用 `mod.gui.window{...}`：
 
 ```lua
 local main = mod.gui.window{
@@ -48,16 +48,17 @@ on_use = function(player) mod.gui.toggle("main") end
 mod.controls.register{ id="open_panel", name="打开面板", key="K", on_press=function() mod.gui.toggle("main") end }
 ```
 
-## 旧版单窗口（`mod.on_gui`）
+## 生命周期单窗口（`on_gui`）
 
-定义 `mod.on_gui` 后，加载器为 Mod 创建一个**可拖动窗口**，每帧回调一次。绘制走游戏自带的
+入口返回表定义 `on_gui` 后，加载器为 Mod 创建一个**可拖动窗口**，每帧回调一次。绘制走游戏自带的
 `SpriteBatch`（PC: XNA/FNA，PE: Unity 兼容层），无需额外渲染后端。所有控件是**即时模式**：
 返回值即当前状态，直接写回。
 
 ```lua
 local speed, name = 3.0, ""
+local lifecycle = {}
 
-function mod.on_gui()                              -- 每帧回调一次
+function lifecycle.on_gui(ctx)                     -- 每帧回调一次
     mod.gui.text("我的 Mod")
     mod.gui.separator()
     speed = mod.gui.slider("速度", speed, 1.0, 10.0)  -- 返回新值，直接写回
@@ -66,6 +67,8 @@ function mod.on_gui()                              -- 每帧回调一次
         mod.info("clicked")
     end
 end
+
+return lifecycle
 ```
 
 ## 窗口控制

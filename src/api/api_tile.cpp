@@ -253,7 +253,7 @@ static void read_rgb_triple(lua_State *L, int tbl_idx, const char *field_name, b
     lua_pop(L, 1);
 }
 
-static int find_tile_runtime_id_for_owner(const lua_mod_handle_t *owner, const std::string &name) {
+int find_tile_runtime_id(const lua_mod_handle_t *owner, const std::string &name) {
     if (!owner || name.empty())
         return -1;
     for (LuaTileEntry *e : g_lua_tiles) {
@@ -270,7 +270,7 @@ static void lua_tile_init_static(terraria_tile_handle_t *current) {
     e->runtime_id = e->tile.runtime_id;
     if (!e->adj_names.empty()) {
         for (const auto &tname : e->adj_names) {
-            const int tid = find_tile_runtime_id_for_owner(e->owner, tname);
+            const int tid = find_tile_runtime_id(e->owner, tname);
             if (tid >= 0)
                 e->adj_ids.push_back(tid);
         }
@@ -410,6 +410,17 @@ static int l_tile_register(lua_State *L) {
     }
     const std::string tile_name = name;
     lua_pop(L, 1);
+
+    static const char *const allowed[] = {
+        "name", "texture", "object_style", "solid", "solid_top", "merge_dirt",
+        "block_light", "frame_important", "min_pick", "mine_resist", "cut",
+        "no_fail", "no_attach", "table", "lava_death", "water_death", "shine",
+        "spelunker", "bouncy", "blend_all", "lava_immune_object", "dust_type",
+        "hit_sound", "drop", "drop_stack", "on_drop", "merge_with", "adj_tiles",
+        "light", "map_color", "language",
+    };
+    validate_content_keys(L, 1, "mod.tile.register", tile_name.c_str(), allowed,
+                          sizeof(allowed) / sizeof(allowed[0]));
 
     auto *e = new LuaTileEntry();
     std::memset(&e->tile, 0, sizeof(e->tile));
@@ -668,7 +679,7 @@ static int l_tile_runtime_id(lua_State *L) {
     }
 
     lua_mod_handle_t *handle = get_handle(L);
-    const int rid = find_tile_runtime_id_for_owner(handle, arg1);
+    const int rid = find_tile_runtime_id(handle, arg1);
     if (rid >= 0)
         lua_pushinteger(L, rid);
     else
@@ -682,7 +693,7 @@ static int l_tile_set_merge(lua_State *L) {
         if (lua_type(L, idx) == LUA_TNUMBER)
             return static_cast<int>(lua_tointeger(L, idx));
         if (lua_type(L, idx) == LUA_TSTRING)
-            return find_tile_runtime_id_for_owner(handle, lua_tostring(L, idx));
+            return find_tile_runtime_id(handle, lua_tostring(L, idx));
         return -1;
     };
     const int id_a = resolve_arg(1);

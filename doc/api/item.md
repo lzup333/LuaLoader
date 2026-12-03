@@ -2,7 +2,7 @@
 
 > [← API 索引](README.md)
 
-在 `mod.init` 阶段注册：
+在入口生命周期的 `init` 阶段注册：
 
 ```lua
 mod.item.register{
@@ -10,8 +10,8 @@ mod.item.register{
     texture = "sword.png",         -- PNG；不放用内核占位贴图
     tooltip = true,                -- 显示简介
     sacrifice = 1,                 -- 研究所需数量；0 不可研究
-    defaults = { damage = 25, useTime = 20, useStyle = 1, autoReuse = true,
-                 melee = true, rare = 2, maxStack = 1 },
+    damage = 25, useTime = 20, useStyle = 1, autoReuse = true,
+    melee = true, rare = 2, maxStack = 1,
     can_use = function(player, item, ignore_cursed) return true end,
     use_sound = "Item1",           -- Item.UseSound = SoundID.Item1；写 SoundID 字段名
     language = { en = { name = "Test Sword", tooltip = "..." },
@@ -22,10 +22,11 @@ mod.item.register{
 }
 ```
 
-> **1.4.6 注意**：`Item.width` / `Item.height` 已被原版移除；写进 `defaults` 会被忽略并打印警告。
-> `Projectile` / `NPC` / `TileObjectData` 的 width/height 不受影响。
+> **1.4.6 注意**：`Item.width` / `Item.height` 已被原版移除，不能再注册；
+> `Projectile` / `NPC` 的 width/height 不受影响。
 
-- `defaults` 字段名与 `Terraria.Item` 一致；值类型不符会打日志忽略。函数形式 `function(item) end`（非托管句柄）。
+- `Terraria.Item` 的实例字段直接写在注册表顶层；未知字段或值类型不符会让注册立即失败。
+- `shoot` 可直接写本 Mod 的弹幕内部名；`create_tile` 可直接写本 Mod 的图格内部名，Loader 会在运行时 ID 分配后解析。
 - **只写 `use` 回调不会让物品自动可用**：必须同时给合法的 `useStyle` / `useTime` / `useAnimation`（建议再加 `autoReuse`）；否则游戏不会进入使用流程，`use` 永远不触发。消耗品再加 `consumable = true`。
 - `use_sound`：写 `Terraria.ID.SoundID` 的字段名（如 `"Item1"` / `"Item2"`），内核会写入 `Item.UseSound`；不写则沿用原版默认。
 - 语言键：`en/de/it/fr/es/ru/zh/pt/pl/ja/ko/zh-tw`。

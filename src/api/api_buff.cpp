@@ -282,6 +282,13 @@ static int l_buff_register(lua_State *L) {
     const std::string buff_name = name;
     lua_pop(L, 1);
 
+    static const char *const allowed[] = {
+        "name", "texture", "debuff", "no_time", "pvp", "light_pet",
+        "vanity_pet", "apply", "update", "language",
+    };
+    validate_content_keys(L, 1, "mod.buff.register", buff_name.c_str(), allowed,
+                          sizeof(allowed) / sizeof(allowed[0]));
+
     auto *e = new LuaBuffEntry();
     std::memset(&e->buff, 0, sizeof(e->buff));
     e->owner = handle;

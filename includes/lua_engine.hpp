@@ -30,12 +30,11 @@ extern "C" {
 
 namespace lualoader {
 
-/// 从 mod.json / Lua 脚本收集到的 Mod 信息
+/// 从 luamod.json 读取的运行时信息。包身份由 TEFKernel 的 mod_manifest_t 唯一决定。
 struct lua_mod_info_t {
-    std::string pkg_id{"unknown"};
     int version_code{1};
     std::string version{"1.0.0"};
-    int api_version{1};
+    int api_version{2};
 };
 
 /// 单个 Lua Mod 的运行时句柄
@@ -50,9 +49,9 @@ struct lua_mod_handle_t {
     std::string arch;        ///< 运行架构（arm64/arm/x64/x86/unknown）
     lua_State *L{nullptr};   ///< 该 Mod 独立的 Lua 状态机
     lua_mod_info_t info;
-    int init_ref{LUA_NOREF};                            ///< mod.init 的注册表引用
-    int cleanup_ref{LUA_NOREF};                         ///< mod.cleanup 的注册表引用
-    int gui_ref{LUA_NOREF};                             ///< mod.on_gui 的注册表引用（原生即时模式 GUI）
+    int init_ref{LUA_NOREF};                            ///< 入口模块返回值中的 init
+    int save_ref{LUA_NOREF};                            ///< 入口模块返回值中的 on_save
+    int gui_ref{LUA_NOREF};                             ///< 入口模块返回值中的 on_gui
     std::unordered_map<std::string, int> net_recv_refs; ///< mod.net.on 按频道注册的服务端收包回调
     std::vector<int> hook_slots;                        ///< 该 Mod 申请的钩子槽位（用于卸载时清理）
 };
@@ -70,13 +69,13 @@ namespace lua_engine {
  */
 bool load(lua_mod_handle_t *handle, const std::string &config_path, const std::string &private_dir, std::string &err);
 
-/// 调用 Mod 的 mod.init 回调（若存在）
+/// 调用入口生命周期表的 init(mod)（若存在）
 void call_init(lua_mod_handle_t *handle);
 
-/// 调用 Mod 的 mod.cleanup 回调（若存在）
-void call_cleanup(lua_mod_handle_t *handle);
+/// 玩家存档完成后调用入口生命周期表的 on_save(mod)（若存在）
+void call_on_save(lua_mod_handle_t *handle);
 
-/// 调用 Mod 的 mod.on_gui 回调（若存在）；在原生 GUI 帧内执行
+/// 调用入口生命周期表的 on_gui(mod)（若存在）；在原生 GUI 帧内执行
 void call_on_gui(lua_mod_handle_t *handle);
 
 /// 卸载该 Mod 安装的所有钩子

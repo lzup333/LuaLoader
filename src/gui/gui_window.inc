@@ -27,7 +27,7 @@ std::unordered_map<std::string, WindowState> g_windows;
 // --------------------------------------------------------------------
 // 多窗口（v2）：每个 Mod 可以注册任意多个具名窗口。
 //
-// 与旧版 g_windows（每个 Mod 一个、绑定 mod.on_gui）并存：
+// 与默认 g_windows（每个 Mod 一个、绑定生命周期 on_gui）并存：
 //   - 旧窗口仍按 mod_id 索引，参与图标/文件夹/合并等桌面整理功能；
 //   - 具名窗口不参与文件夹，只显示标题栏和内容，但可以有独立的位置、
 //     尺寸、层级（HUD 上方 / 下方）、显示、隐藏和收起状态。
@@ -492,7 +492,7 @@ bool point_in_gui(const float x, const float y) {
 
 void end_scroll();
 
-/// 绘制单个 Mod 的窗口：标题栏、内容区，并调用 mod.on_gui()。
+/// 绘制单个 Mod 的窗口：标题栏、内容区，并调用生命周期 on_gui(mod)。
 void draw_mod_gui(lua_mod_handle_t *h) {
     if (!h || h->gui_ref == LUA_NOREF)
         return;

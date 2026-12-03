@@ -78,7 +78,8 @@ static void configure_package(lua_State *L, const std::string &mod_dir) {
     lua_pop(L, 1);
 }
 
-static bool run_file(lua_State *L, const std::string &path, std::string &err) {
+/// 执行入口文件，并把它唯一的返回值留在栈顶。
+static bool run_entry(lua_State *L, const std::string &path, std::string &err) {
     if (luaL_loadfile(L, path.c_str()) != LUA_OK) {
         const char *msg = lua_tostring(L, -1);
         err = msg ? msg : "failed to load lua file";
@@ -88,7 +89,7 @@ static bool run_file(lua_State *L, const std::string &path, std::string &err) {
 
     lua_pushcfunction(L, traceback);
     lua_insert(L, 1);
-    if (lua_pcall(L, 0, 0, 1) != LUA_OK) {
+    if (lua_pcall(L, 0, 1, 1) != LUA_OK) {
         const char *msg = lua_tostring(L, -1);
         err = msg ? msg : "failed to run lua file";
         lua_pop(L, 2); // error + traceback function
@@ -98,134 +99,58 @@ static bool run_file(lua_State *L, const std::string &path, std::string &err) {
     return true;
 }
 
+/// 调用生命周期函数，并将全局 mod 表作为唯一参数传入。
 static void protected_call(lua_State *L, const int ref, const char *what) {
     if (ref == LUA_NOREF)
         return;
     const int base = lua_gettop(L);
     lua_pushcfunction(L, traceback);
     lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
-    if (lua_pcall(L, 0, 0, base + 1) != LUA_OK) {
+    lua_getglobal(L, "mod");
+    if (lua_pcall(L, 1, 0, base + 1) != LUA_OK) {
         const char *msg = lua_tostring(L, -1);
         LOG_ERROR("[lua] {} failed: {}", what, msg ? msg : "unknown error");
     }
     lua_settop(L, base);
 }
 
-/// 调用栈顶的函数（函数与参数已入栈），带 traceback。调用后函数/参数出栈。
-static void pcall_top(lua_State *L, const int nargs, const char *what) {
-    const int funcidx = lua_gettop(L) - nargs;
-    lua_pushcfunction(L, traceback);
-    lua_insert(L, funcidx);
-    const int status = lua_pcall(L, nargs, 0, funcidx);
-    lua_remove(L, funcidx); // 移除 traceback
-    if (status != LUA_OK) {
-        const char *msg = lua_tostring(L, -1);
-        LOG_ERROR("[lua] {} failed: {}", what, msg ? msg : "unknown error");
+/// 从入口模块返回的生命周期表中保存函数引用。字段不存在时允许省略，类型错误则拒绝加载。
+static bool ref_lifecycle_field(lua_State *L, const int table_idx, const char *key, int &out,
+                                std::string &err) {
+    lua_getfield(L, table_idx, key);
+    if (lua_isnil(L, -1)) {
         lua_pop(L, 1);
+        out = LUA_NOREF;
+        return true;
     }
-}
-
-/// 执行全局表 name（若存在）中的每个条目：
-///   - 函数值：直接调用
-///   - 字符串：作为全局函数名查找后调用
-/// 其余类型与未知的函数名会被跳过（并给出警告）
-static void run_todo_list(lua_State *L, const char *name) {
-    lua_getglobal(L, name);
-    if (!lua_istable(L, -1)) {
+    if (!lua_isfunction(L, -1)) {
+        err = std::string("entry lifecycle field '") + key + "' must be a function";
         lua_pop(L, 1);
-        return;
+        return false;
     }
-    const int len = static_cast<int>(luaL_len(L, -1));
-    for (int i = 1; i <= len; ++i) {
-        lua_rawgeti(L, -1, i);
-        if (lua_isfunction(L, -1)) {
-            pcall_top(L, 0, name);
-            continue;
-        }
-        if (lua_type(L, -1) == LUA_TSTRING) {
-            const std::string func_name = lua_tostring(L, -1);
-            lua_pop(L, 1);
-            lua_getglobal(L, func_name.c_str());
-            if (lua_isfunction(L, -1)) {
-                const std::string label = std::string(name) + " -> " + func_name;
-                pcall_top(L, 0, label.c_str());
-            } else {
-                LOG_WARN("[lua] {} refers to unknown function '{}'", name, func_name);
-                lua_pop(L, 1);
-            }
-            continue;
-        }
-        lua_pop(L, 1);
-    }
-    lua_pop(L, 1);
-}
-
-static int ref_global_field(lua_State *L, const char *key) {
-    lua_getglobal(L, "mod");
-    if (!lua_istable(L, -1)) {
-        lua_pop(L, 1);
-        return LUA_NOREF;
-    }
-    lua_getfield(L, -1, key);
     int ref = LUA_NOREF;
-    if (lua_isfunction(L, -1)) {
-        ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    } else {
-        lua_pop(L, 1);
-    }
-    lua_pop(L, 1); // mod
-    return ref;
+    ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    out = ref;
+    return true;
 }
 
-static bool read_string_field(lua_State *L, int table_idx, const char *key, std::string &out) {
-    if (table_idx < 0)
-        table_idx = lua_gettop(L) + table_idx + 1;
-    lua_getfield(L, table_idx, key);
-    bool ok = false;
-    if (lua_isstring(L, -1)) {
-        out = lua_tostring(L, -1);
-        ok = true;
-    }
-    lua_pop(L, 1);
-    return ok;
-}
-
-static bool read_int_field(lua_State *L, int table_idx, const char *key, int &out) {
-    if (table_idx < 0)
-        table_idx = lua_gettop(L) + table_idx + 1;
-    lua_getfield(L, table_idx, key);
-    bool ok = false;
-    if (lua_isnumber(L, -1)) {
-        out = static_cast<int>(lua_tointeger(L, -1));
-        ok = true;
-    }
-    lua_pop(L, 1);
-    return ok;
-}
-
-/// 读取 Lua 脚本中的 mod.meta 覆盖 mod.json 中的信息
-static void read_info(lua_State *L, lua_mod_handle_t *handle) {
-    lua_getglobal(L, "mod");
-    if (!lua_istable(L, -1)) {
-        lua_pop(L, 1);
-        return;
-    }
-    lua_getfield(L, -1, "meta");
-    if (lua_istable(L, -1)) {
-        std::string text;
-        if (read_string_field(L, -1, "pkg_id", text)) {
-            handle->info.pkg_id = text;
-        } else if (read_string_field(L, -1, "name", text)) {
-            handle->info.pkg_id = text;
+static bool validate_lifecycle_table(lua_State *L, const int table_idx, std::string &err) {
+    lua_pushnil(L);
+    while (lua_next(L, table_idx) != 0) {
+        if (lua_type(L, -2) != LUA_TSTRING) {
+            err = "entry lifecycle table only accepts string keys";
+            lua_pop(L, 2);
+            return false;
         }
-        if (read_string_field(L, -1, "version", text)) {
-            handle->info.version = text;
+        const std::string key = lua_tostring(L, -2);
+        if (key != "init" && key != "on_save" && key != "on_gui") {
+            err = "entry lifecycle table: unknown field '" + key + "'";
+            lua_pop(L, 2);
+            return false;
         }
-        read_int_field(L, -1, "version_code", handle->info.version_code);
-        read_int_field(L, -1, "api_version", handle->info.api_version);
+        lua_pop(L, 1); // value，保留 key 给 lua_next
     }
-    lua_pop(L, 1); // meta
-    lua_pop(L, 1); // mod
+    return true;
 }
 
 /// 解析入口脚本路径。优先使用内核部署 Mod 资源的位置 <private_dir>/lib/，
@@ -253,7 +178,7 @@ static std::vector<std::filesystem::path> entry_candidates(const lua_mod_handle_
 ///   3. 打开标准库 → 配置 package.path（不注入 Mod 原生库目录）
 ///   4. 注入全局 mod 表（日志/文件/patch/gui...）
 ///   5. 执行入口脚本；失败时走 close()，先注销回调/钩子再关状态机
-///   6. 读取 mod.meta，并缓存 init/cleanup/on_gui 的注册表引用
+///   6. 要求入口返回生命周期表，并缓存 init/on_save/on_gui 的注册表引用
 bool load(lua_mod_handle_t *handle, const std::string &config_path, const std::string &private_dir, std::string &err) {
     handle->private_dir = private_dir;
     handle->platform = LUALOADER_PLATFORM_NAME;
@@ -293,46 +218,49 @@ bool load(lua_mod_handle_t *handle, const std::string &config_path, const std::s
 
     // 5) 执行入口脚本。
     LOG_INFO("Running Lua entry: {}", entry_path);
-    if (!run_file(L, entry_path, err)) {
+    if (!run_entry(L, entry_path, err)) {
         LOG_ERROR("Failed to run Lua mod {}: {}", handle->mod_id, err);
         // 入口可能已经装了钩子/注册了回调；必须在 Lua 状态机还活着时统一注销。
         close(handle);
         return false;
     }
 
-    // 6) 读取脚本里的 mod.meta，并缓存生命周期回调（注册表引用）。
-    read_info(L, handle);
-    handle->init_ref = ref_global_field(L, "init");
-    handle->cleanup_ref = ref_global_field(L, "cleanup");
-    handle->gui_ref = ref_global_field(L, "on_gui");
+    // 6) 入口必须显式返回生命周期对象，禁止依赖魔法全局函数和 todo_list。
+    if (!lua_istable(L, -1)) {
+        err = "entry script must return a lifecycle table";
+        lua_pop(L, 1);
+        close(handle);
+        return false;
+    }
+    const int lifecycle = lua_gettop(L);
+    if (!validate_lifecycle_table(L, lifecycle, err) ||
+        !ref_lifecycle_field(L, lifecycle, "init", handle->init_ref, err) ||
+        !ref_lifecycle_field(L, lifecycle, "on_save", handle->save_ref, err) ||
+        !ref_lifecycle_field(L, lifecycle, "on_gui", handle->gui_ref, err)) {
+        lua_pop(L, 1);
+        close(handle);
+        return false;
+    }
+    lua_pop(L, 1);
     return true;
 }
 
 void call_init(lua_mod_handle_t *handle) {
     if (!handle || !handle->L)
         return;
-    lua_State *L = handle->L;
-
-    // 平台化任务清单，按“通用 -> 平台 -> 平台+架构”的顺序执行
-    run_todo_list(L, "todo_list");
-    const std::string platform_list = "todo_list_" + handle->platform;
-    run_todo_list(L, platform_list.c_str());
-    const std::string platform_arch_list = "todo_list_" + handle->platform + "_" + handle->arch;
-    run_todo_list(L, platform_arch_list.c_str());
-
-    protected_call(L, handle->init_ref, "mod.init");
+    protected_call(handle->L, handle->init_ref, "lifecycle.init");
 }
 
-void call_cleanup(lua_mod_handle_t *handle) {
+void call_on_save(lua_mod_handle_t *handle) {
     if (!handle || !handle->L)
         return;
-    protected_call(handle->L, handle->cleanup_ref, "mod.cleanup");
+    protected_call(handle->L, handle->save_ref, "lifecycle.on_save");
 }
 
 void call_on_gui(lua_mod_handle_t *handle) {
     if (!handle || !handle->L)
         return;
-    protected_call(handle->L, handle->gui_ref, "mod.on_gui");
+    protected_call(handle->L, handle->gui_ref, "lifecycle.on_gui");
 }
 
 void uninstall_hooks(lua_mod_handle_t *handle) {
@@ -372,7 +300,7 @@ void close(lua_mod_handle_t *handle) {
     }
     // 4) 清掉注册表引用/网络回调，避免悬垂。
     handle->init_ref = LUA_NOREF;
-    handle->cleanup_ref = LUA_NOREF;
+    handle->save_ref = LUA_NOREF;
     handle->gui_ref = LUA_NOREF;
     handle->net_recv_refs.clear();
 }
