@@ -48,6 +48,27 @@ on_use = function(player) mod.gui.toggle("main") end
 mod.controls.register{ id="open_panel", name="打开面板", key="K", on_press=function() mod.gui.toggle("main") end }
 ```
 
+### 物品格
+
+面板可以直接放置一个复用原版交互的物品格：
+
+```lua
+function lifecycle.on_gui(ctx)
+    local type, stack = mod.gui.item_slot("material")
+    mod.gui.same_line()
+    mod.gui.text((type == 0) and "放入材料" or ("物品 %d × %d"):format(type, stack))
+end
+```
+
+槽位按 `Mod + id` 持久存在，支持原版拿取、放入和堆叠行为。相关接口：
+
+- `item_slot(id, context=0, allow_interact=true) -> type, stack`：绘制并读取物品格。
+- `set_item_slot(id, type, stack=1) -> bool`：设置格中物品。
+- `get_item_slot(id) -> type, stack`：读取物品，不要求当前正在绘制窗口。
+- `clear_item_slot(id)`：清空物品格。
+
+Mod 卸载时槽位会自动销毁；格中物品不会自动保存或返还，需要 Mod 自行处理。
+
 ## 生命周期单窗口（`on_gui`）
 
 入口返回表定义 `on_gui` 后，加载器为 Mod 创建一个**可拖动窗口**，每帧回调一次。绘制走游戏自带的

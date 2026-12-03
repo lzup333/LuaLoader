@@ -11,7 +11,6 @@ patch_hook_id_t g_draw_hook = PATCH_HOOK_INVALID_ID;
 patch_hook_id_t g_below_hook = PATCH_HOOK_INVALID_ID;
 patch_hook_id_t g_update_hook = PATCH_HOOK_INVALID_ID;
 patch_hook_id_t g_pi_hook = PATCH_HOOK_INVALID_ID;     // PlayerInput.Update（IME 启用用）
-patch_hook_id_t g_cursor_hook = PATCH_HOOK_INVALID_ID; // Main.DrawCursor（GUI 时接管光标）
 bool g_installed = false;
 bool g_in_render = false;
 int g_render_layer = 1;          // 0 = HUD 下方, 1 = HUD 上方
@@ -20,6 +19,7 @@ unsigned g_input_token = ~0u;    // 最近一次采样输入所属帧
 unsigned g_below_token = ~0u;    // 最近一次绘制 hud_below 层的帧号（去重，防止 DrawInterface 一帧多次调用重复画）
 bool g_need_cursor_redraw = false;
 patch_handle_t g_m_cursor_layer = nullptr;
+patch_handle_t g_m_carried_item_layer = nullptr;
 bool g_inside_interface_layers = false; // 在 DrawInterface 层内绘制（UI 渲染模式已由原版开启）
 
 
@@ -222,6 +222,9 @@ void ensure_input_frame() {
         return;
     g_input_token = g_frame_token;
     g_need_cursor_redraw = false;
+#if defined(__ANDROID__)
+    g_item_slot_release_used = false;
+#endif
     /* 注意：这里不能用 update_screen_size()。
      * Update 阶段 Main.screenWidth/Height 是「世界视野尺寸」，会随视野缩放
      * 从 1884x870 变到 554x256；GUI 的坐标/裁剪必须用 UI 尺寸。
@@ -448,6 +451,8 @@ void render_named_android_both() {
             g_active_named = nullptr;
             g_render_owner.clear();
         }
+        if (!list.empty())
+            g_need_cursor_redraw = true;
     }
     sb_end();
     g_sb = nullptr;
@@ -904,11 +909,24 @@ void render_guarded() {
     }
 }
 
-/// 用原版逻辑重画唯一一个鼠标指针。调用前必须已经处于 SetZoom_UI 上下文，
-/// 这样 mouseX/mouseY 与 UIScaleMatrix 都和原版 HUD 完全一致。
-void redraw_game_cursor() {
+bool has_carried_item() {
+    if (!g_gfx.m_item_is_air)
+        return false;
+    const auto &accessor = g_gfx.a_carried_item;
+    auto item = read_static_object(accessor.field);
+    if (accessor.getter)
+        patchlib_method_invoke_args(accessor.getter, nullptr, &item, nullptr);
+    unsigned char is_air[16] = {1};
+    const bool has_item = patchlib_is_valid(item) &&
+        patchlib_method_invoke_args(g_gfx.m_item_is_air, item, is_air, nullptr) && !is_air[0];
+    patchlib_free(item);
+    return has_item;
+}
+
+void redraw_game_cursor(patch_handle_t main_instance) {
     if (!g_need_cursor_redraw)
         return;
+#if !defined(__ANDROID__)
     if (!g_m_cursor_layer) {
         patch_handle_t main_t = patchlib_type_get_type("Terraria", "Main");
         if (main_t && patchlib_is_valid(main_t)) {
@@ -917,15 +935,19 @@ void redraw_game_cursor() {
             patchlib_free(main_t);
         }
     }
-    if (!g_m_cursor_layer || !patchlib_is_valid(g_m_cursor_layer))
-        return;
+#endif
 
     patch_handle_t sb = read_static_object(g_gfx.f_sprite_batch);
     if (!sb || !patchlib_is_valid(sb))
         return;
     g_sb = sb;
     sb_begin();
-    patchlib_method_invoke_args(g_m_cursor_layer, PATCH_NULL, nullptr, nullptr);
+#if !defined(__ANDROID__)
+    if (patchlib_is_valid(g_m_cursor_layer))
+        patchlib_method_invoke_args(g_m_cursor_layer, PATCH_NULL, nullptr, nullptr);
+#endif
+    if (g_m_carried_item_layer && has_carried_item())
+        patchlib_method_invoke_args(g_m_carried_item_layer, main_instance, nullptr, nullptr);
     sb_end();
     g_sb = nullptr;
     patchlib_free(sb);
@@ -960,7 +982,7 @@ void end_ui_zoom() {
 }
 
 /// Main.Draw 后置：每帧渲染入口（HUD 上方 + legacy 窗口）。
-void frame_postfix(patch_handle_t, void **, void *, const patch_method_signature_t *) {
+void frame_postfix(patch_handle_t main_instance, void **, void *, const patch_method_signature_t *) {
     if (!g_installed || g_in_render)
         return;
     // 本帧帧号：DrawInterface 前缀用的就是它（输入钩子装好时已在本帧 Update 里 +1）。
@@ -1004,11 +1026,13 @@ void frame_postfix(patch_handle_t, void **, void *, const patch_method_signature
         render_named_android_guarded();
     }
 #else
+    ensure_input_frame();
     begin_ui_zoom();
     render_named_guarded(1);
 #endif
     render_guarded();
     finalize_gui_frame();
+    redraw_game_cursor(main_instance);
 #if defined(__ANDROID__)
     g_inside_interface_layers = old_inside_interface_layers;
     if (frame_scope_entered && g_gfx.m_setup_rendering_ui) {
@@ -1017,7 +1041,6 @@ void frame_postfix(patch_handle_t, void **, void *, const patch_method_signature
         patchlib_method_invoke_args(g_gfx.m_setup_rendering_ui, nullptr, nullptr, args);
     }
 #else
-    redraw_game_cursor();
     end_ui_zoom();
 #endif
 }

@@ -65,6 +65,17 @@
 #include "tefkernel/patchlib/property.h"
 #include "tefkernel/patchlib/struct/string.h"
 #include "tefkernel/patchlib/type.h"
+#include "gui/item_slot.h"
+
+#if defined(__ANDROID__)
+extern "C" unsigned int lualoader_item_slot_retain(patch_handle_t item) {
+    return lualoader::gui::images::retain_object(item);
+}
+
+extern "C" void lualoader_item_slot_release(unsigned int root) {
+    lualoader::gui::images::release_object(root);
+}
+#endif
 
 namespace lualoader::gui {
 
@@ -204,9 +215,10 @@ void install() {
         patchlib_free(update_input);
         patchlib_free(input_cls);
     }
+    g_m_carried_item_layer = get_method(main_type, "DrawInterface_38_MouseCarriedObject", 0);
     patchlib_free(main_type);
 
-    // Block mobile controller input at dispatch, before button callbacks run.
+    // 在手机控制器分发输入前捕获触点。
 #if defined(__ANDROID__)
     const auto layer_type = patchlib_type_get_type("", "CursorInputLayer");
     const auto layer_update =
@@ -232,6 +244,7 @@ void install() {
 }
 
 void on_mod_unloaded(const std::string &mod_id) {
+    destroy_item_slots(&mod_id);
     for (auto it = g_named_windows.begin(); it != g_named_windows.end();) {
         if (it->second.mod_id != mod_id) {
             ++it;
@@ -251,7 +264,9 @@ void on_mod_unloaded(const std::string &mod_id) {
     g_position_applied.erase(mod_id);
 }
 
-void shutdown() {    if (g_draw_hook != PATCH_HOOK_INVALID_ID) {
+void shutdown() {
+    destroy_item_slots();
+    if (g_draw_hook != PATCH_HOOK_INVALID_ID) {
         patchlib_uninstall_hook(g_draw_hook);
         g_draw_hook = PATCH_HOOK_INVALID_ID;
     }
@@ -267,10 +282,8 @@ void shutdown() {    if (g_draw_hook != PATCH_HOOK_INVALID_ID) {
         patchlib_uninstall_hook(g_pi_hook);
         g_pi_hook = PATCH_HOOK_INVALID_ID;
     }
-    if (g_cursor_hook != PATCH_HOOK_INVALID_ID) {
-        patchlib_uninstall_hook(g_cursor_hook);
-        g_cursor_hook = PATCH_HOOK_INVALID_ID;
-    }
+    patchlib_free(g_m_carried_item_layer);
+    g_m_carried_item_layer = nullptr;
 #if defined(__ANDROID__)
     if (g_layer_hook != PATCH_HOOK_INVALID_ID)
         patchlib_uninstall_hook(g_layer_hook);

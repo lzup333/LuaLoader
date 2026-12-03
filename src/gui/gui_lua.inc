@@ -249,6 +249,84 @@ int l_gui_spacing(lua_State *) {
     return 0;
 }
 
+terraria_item_slot_t *find_item_slot(lua_State *L, const char *id,
+                                     const bool create, const int context = 0) {
+    if (!id || !*id)
+        return nullptr;
+    const std::string key = gui_mod_id(L) + "#" + id;
+    if (auto it = g_item_slots.find(key); it != g_item_slots.end())
+        return it->second;
+    if (!create || g_item_slots.size() >= 4096)
+        return nullptr;
+    terraria_item_slot_t *slot = terraria_item_slot_create(context);
+    if (slot)
+        g_item_slots.emplace(key, slot);
+    return slot;
+}
+
+/// mod.gui.item_slot(id[, context=0[, allow_interact=true]]) -> type, stack
+int l_gui_item_slot(lua_State *L) {
+    const char *id = luaL_checkstring(L, 1);
+    const int context = static_cast<int>(luaL_optinteger(L, 2, 0));
+    const bool allow_interact = lua_isnoneornil(L, 3) || lua_toboolean(L, 3);
+    terraria_item_slot_t *slot = find_item_slot(L, id, true, context);
+    if (g_ctx) {
+        float x, y;
+        constexpr float size = 52.0f;
+        place(x, y, size, size);
+        const bool hovered = mouse_in(x, y, size, size);
+        if (slot && hovered)
+            g_hover_gui = true;
+        if (!slot) {
+            draw_rect(x, y, size, size, kBorder);
+        } else if (g_recording && g_viewport.intersects(x, y, size, size)) {
+            DrawCmd cmd{DrawCmd::ITEM_SLOT, x, y, size, size, {}, {}, 0.0f};
+            cmd.clip = g_viewport;
+            cmd.item_slot = slot;
+            cmd.allow_interact = allow_interact && hovered;
+            g_cmds.push_back(std::move(cmd));
+        }
+    }
+
+    int type = 0, stack = 0;
+    terraria_item_slot_get_item(slot, &type, &stack);
+    lua_pushinteger(L, type);
+    lua_pushinteger(L, stack);
+    return 2;
+}
+
+/// mod.gui.set_item_slot(id, type[, stack=1]) -> bool
+int l_gui_set_item_slot(lua_State *L) {
+    const char *id = luaL_checkstring(L, 1);
+    const int type = static_cast<int>(luaL_checkinteger(L, 2));
+    const int stack = static_cast<int>(luaL_optinteger(L, 3, 1));
+    terraria_item_slot_t *slot = find_item_slot(L, id, true);
+    const bool ok = slot && terraria_item_slot_set_item(slot, type, stack);
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+/// mod.gui.get_item_slot(id) -> type, stack
+int l_gui_get_item_slot(lua_State *L) {
+    const char *id = luaL_checkstring(L, 1);
+    terraria_item_slot_t *slot = find_item_slot(L, id, false);
+    int type = 0, stack = 0;
+    if (slot)
+        terraria_item_slot_get_item(slot, &type, &stack);
+    lua_pushinteger(L, type);
+    lua_pushinteger(L, stack);
+    return 2;
+}
+
+/// mod.gui.clear_item_slot(id)
+int l_gui_clear_item_slot(lua_State *L) {
+    const char *id = luaL_checkstring(L, 1);
+    terraria_item_slot_t *slot = find_item_slot(L, id, false);
+    if (slot)
+        terraria_item_slot_clear(slot);
+    return 0;
+}
+
 /// mod.gui.same_line()
 int l_gui_same_line(lua_State *) {
     if (g_ctx)
@@ -1216,6 +1294,10 @@ const luaL_Reg gui_funcs[] = {
     {"same_line", l_gui_same_line},
     {"separator", l_gui_separator},
     {"spacing", l_gui_spacing},
+    {"item_slot", l_gui_item_slot},
+    {"set_item_slot", l_gui_set_item_slot},
+    {"get_item_slot", l_gui_get_item_slot},
+    {"clear_item_slot", l_gui_clear_item_slot},
     {"collapsing_header", l_gui_collapsing_header},
     {"progress_bar", l_gui_progress_bar},
     {"input_text", l_gui_input_text},

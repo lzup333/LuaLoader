@@ -45,6 +45,7 @@ set(LUALOADER_SOURCES
         src/api/api_tile.cpp
         src/api/api_register.cpp
         src/gui.cpp
+        src/gui/item_slot.c
         src/gui/gui_images.cpp
         src/gui/gui_ime.cpp
         src/gui/gui_keyboard.cpp

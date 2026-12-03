@@ -191,6 +191,7 @@ struct Gfx {
 
     patch_handle_t m_sb_begin{nullptr};
     patch_handle_t m_sb_begin8{nullptr}; // Begin(SpriteSortMode,BlendState,...,Nullable<Matrix>,bool)
+    patch_handle_t m_sb_begin7{nullptr}; // 桌面 FNA：最后一个参数是 Matrix
     patch_handle_t m_sb_end{nullptr};
     int sb_begin_args{0};
 
@@ -203,6 +204,8 @@ struct Gfx {
     Accessor a_mouse_x, a_mouse_y;
     Accessor a_mouse_left, a_mouse_left_release, a_mouse_right, a_scroll_wheel;
     Accessor a_show_splash;
+    Accessor a_carried_item;
+    patch_handle_t m_item_is_air{nullptr};
 #if defined(__ANDROID__)
     patch_handle_t m_setup_rendering_ui{nullptr};
     patch_handle_t m_adjust_real_screen{nullptr};
@@ -270,7 +273,16 @@ void resolve_gfx() {
         /* t_input 不能释放：桌面端 a_scroll_wheel 若解析成字段会依附 class。 */
         g_gfx.a_mouse_right = resolve_accessor(g_gfx.t_main, "mouseRight");
         g_gfx.a_show_splash = resolve_accessor(g_gfx.t_main, "showSplash");
+#if defined(__ANDROID__)
+        g_gfx.a_carried_item = resolve_accessor(g_gfx.t_main, "mouseItem");
+#else
+        g_gfx.a_carried_item = resolve_accessor(g_gfx.t_main, "MouseDisplayItem");
+#endif
     }
+
+    const auto item_type = patchlib_type_get_type("Terraria", "Item");
+    g_gfx.m_item_is_air = get_method(item_type, "get_IsAir", 0);
+    patchlib_free(item_type);
 
     const patch_handle_t t_sb = patchlib_type_get_type("Microsoft.Xna.Framework.Graphics", "SpriteBatch");
     if (t_sb) {
@@ -287,6 +299,9 @@ void resolve_gfx() {
         }
         g_gfx.m_sb_end = get_method(t_sb, "End", 0);
         g_gfx.m_sb_begin8 = get_method(t_sb, "Begin", 8);
+#if !defined(__ANDROID__)
+        g_gfx.m_sb_begin7 = get_method(t_sb, "Begin", 7);
+#endif
     }
     patchlib_free(t_sb);
 
@@ -346,6 +361,7 @@ void release_gfx() {
     patchlib_free(g_gfx.f_sprite_batch);
     patchlib_free(g_gfx.m_sb_begin);
     patchlib_free(g_gfx.m_sb_begin8);
+    patchlib_free(g_gfx.m_sb_begin7);
     patchlib_free(g_gfx.m_sb_end);
     patchlib_free(g_gfx.m_draw_inv_bg);
     patchlib_free(g_gfx.m_draw_border_string);
@@ -358,6 +374,8 @@ void release_gfx() {
     release_accessor(g_gfx.a_mouse_right);
     release_accessor(g_gfx.a_scroll_wheel);
     release_accessor(g_gfx.a_show_splash);
+    release_accessor(g_gfx.a_carried_item);
+    patchlib_free(g_gfx.m_item_is_air);
 #if defined(__ANDROID__)
     patchlib_free(g_gfx.m_setup_rendering_ui);
     patchlib_free(g_gfx.m_adjust_real_screen);
@@ -384,7 +402,7 @@ void release_gfx() {
 // std::terminate/abort。放到 Lua 之外执行即可规避。
 // --------------------------------------------------------------------
 struct DrawCmd {
-    enum Kind { RECT, TEXT, IMAGE } kind;
+    enum Kind { RECT, TEXT, IMAGE, ITEM_SLOT } kind;
 
     float x, y, w, h; // RECT 用 w/h；TEXT 用 scale
     Color col;
@@ -393,7 +411,30 @@ struct DrawCmd {
     int sx = 0, sy = 0, sw = 0, sh = 0, border = 0;
     float edge = 0;
     Viewport clip;
+    terraria_item_slot_t *item_slot = nullptr;
+    bool allow_interact = true;
 };
+
+std::unordered_map<std::string, terraria_item_slot_t *> g_item_slots;
+extern bool g_mouse_down;
+extern bool g_mouse_pressed;
+extern bool g_mouse_right_down;
+#if defined(__ANDROID__)
+extern bool g_mouse_released;
+bool g_item_slot_release_used = false;
+bool has_carried_item();
+#endif
+
+void destroy_item_slots(const std::string *mod_id = nullptr) {
+    for (auto it = g_item_slots.begin(); it != g_item_slots.end();) {
+        if (mod_id && it->first.rfind(*mod_id + "#", 0) != 0) {
+            ++it;
+            continue;
+        }
+        terraria_item_slot_destroy(it->second);
+        it = g_item_slots.erase(it);
+    }
+}
 
 Viewport g_viewport;
 bool g_scroll_drag = false;
@@ -556,18 +597,46 @@ void flush_cmds() {
         } else if (cmd.kind == DrawCmd::IMAGE) {
             images::draw(g_sb, cmd.text, cmd.x, cmd.y, cmd.w, cmd.h, &cmd.col, cmd.sx, cmd.sy, cmd.sw, cmd.sh,
                          cmd.border, cmd.edge);
+        } else if (cmd.kind == DrawCmd::ITEM_SLOT) {
+            if (cmd.item_slot &&
+                cmd.clip.intersects(cmd.x, cmd.y, cmd.w, cmd.h)) {
+                const bool old_left = read_bool(g_gfx.a_mouse_left, false);
+                const bool old_release = read_bool(g_gfx.a_mouse_left_release, false);
+                const bool old_right = read_bool(g_gfx.a_mouse_right, false);
+                bool interact = cmd.allow_interact;
+#if defined(__ANDROID__)
+                // 空手轻点时生成掉落物，携带物品时仍在松手时放入。
+                const bool released = interact && g_mouse_released && !g_item_slot_release_used;
+                g_item_slot_release_used |= released;
+                interact = released && has_carried_item();
+                if (released && !interact)
+                    terraria_item_slot_drop(cmd.item_slot);
+                write_bool(g_gfx.a_mouse_left, interact);
+                write_bool(g_gfx.a_mouse_left_release, interact);
+                write_bool(g_gfx.a_mouse_right, false);
+#else
+                write_bool(g_gfx.a_mouse_left, g_mouse_down);
+                write_bool(g_gfx.a_mouse_left_release, g_mouse_pressed);
+                write_bool(g_gfx.a_mouse_right, g_mouse_right_down);
+#endif
+                terraria_item_slot_draw(cmd.item_slot, g_sb, cmd.x, cmd.y, interact);
+                write_bool(g_gfx.a_mouse_left, old_left);
+                write_bool(g_gfx.a_mouse_left_release, old_release);
+                write_bool(g_gfx.a_mouse_right, old_right);
+            }
         } else
             has_text = true;
     }
     if (has_text) {
         sb_end();
         sb_begin();
-        for (const DrawCmd &cmd : g_cmds)
+        for (const DrawCmd &cmd : g_cmds) {
             if (cmd.kind == DrawCmd::TEXT) {
                 g_viewport = cmd.clip;
                 if (text_in_clip(cmd.x, cmd.y, cmd.text.c_str(), cmd.scale))
                     exec_string(cmd.x, cmd.y, cmd.text.c_str(), cmd.col, cmd.scale);
             }
+        }
     }
     g_cmds.clear();
     g_viewport = saved_clip;
@@ -641,6 +710,14 @@ void sb_begin() {
         return;
     Mat4 ui;
 #if !defined(__ANDROID__)
+    if (g_gfx.m_sb_begin7 && ui_scale_matrix(ui)) {
+        int sort_mode = 0;
+        patch_handle_t null_state = nullptr;
+        void *args[7] = {&sort_mode, &null_state, &null_state, &null_state,
+                         &null_state, &null_state, &ui};
+        if (patchlib_method_invoke_args(g_gfx.m_sb_begin7, g_sb, nullptr, args))
+            return;
+    }
     if (g_gfx.m_sb_begin8 && ui_scale_matrix(ui)) {
         // 与原版 HUD/鼠标指针同一套 UI 缩放矩阵，避免 UI 缩放下坐标错位。
         NullableMat m{};
@@ -730,6 +807,7 @@ float g_mouse_y = -FLT_MAX;
 bool g_mouse_down = false;
 bool g_mouse_pressed = false;
 bool g_mouse_released = false;
+bool g_mouse_right_down = false;
 bool g_prev_mouse_down = false;
 bool g_hover_gui = false;
 std::string g_render_owner, g_input_owner, g_pointer_owner;
@@ -758,6 +836,10 @@ void update_screen_size() {
     if (mn <= 0)
         mn = 720;
     float s = static_cast<float>(mn) / 720.0f;
+#if !defined(__ANDROID__)
+    // 布局基准用实际分辨率，界面比例由 SpriteBatch 矩阵应用一次。
+    s *= ui_scale_value();
+#endif
     if (s < 1.0f)
         s = 1.0f;
     if (s > 2.5f)
@@ -887,6 +969,7 @@ void update_input() {
     g_mouse_released = !g_mouse_down && g_prev_mouse_down;
     g_prev_mouse_down = g_mouse_down;
 #endif
+    g_mouse_right_down = read_bool(g_gfx.a_mouse_right, false);
 }
 
 bool mouse_in(const float x, const float y, const float w, const float h) {
