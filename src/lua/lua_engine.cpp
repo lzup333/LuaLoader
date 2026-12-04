@@ -144,7 +144,8 @@ static bool validate_lifecycle_table(lua_State *L, const int table_idx, std::str
         }
         const std::string key = lua_tostring(L, -2);
         if (key != "init" && key != "on_save" && key != "on_gui" &&
-            key != "on_load" && key != "on_world_save" && key != "on_world_load") {
+            key != "on_load" && key != "on_world_save" && key != "on_world_load" &&
+            key != "on_world_exit") {
             err = "entry lifecycle table: unknown field '" + key + "'";
             lua_pop(L, 2);
             return false;
@@ -240,6 +241,7 @@ bool load(lua_mod_handle_t *handle, const std::string &config_path, const std::s
         !ref_lifecycle_field(L, lifecycle, "on_load", handle->load_ref, err) ||
         !ref_lifecycle_field(L, lifecycle, "on_world_save", handle->world_save_ref, err) ||
         !ref_lifecycle_field(L, lifecycle, "on_world_load", handle->world_load_ref, err) ||
+        !ref_lifecycle_field(L, lifecycle, "on_world_exit", handle->world_exit_ref, err) ||
         !ref_lifecycle_field(L, lifecycle, "on_gui", handle->gui_ref, err)) {
         lua_pop(L, 1);
         close(handle);
@@ -265,6 +267,11 @@ void call_on_gui(lua_mod_handle_t *handle) {
     if (!handle || !handle->L)
         return;
     protected_call(handle->L, handle->gui_ref, "lifecycle.on_gui");
+}
+
+void call_on_world_exit(lua_mod_handle_t *handle) {
+    if (handle && handle->L)
+        protected_call(handle->L, handle->world_exit_ref, "lifecycle.on_world_exit");
 }
 
 void uninstall_hooks(lua_mod_handle_t *handle) {
@@ -306,6 +313,7 @@ void close(lua_mod_handle_t *handle) {
     handle->init_ref = LUA_NOREF;
     handle->save_ref = LUA_NOREF;
     handle->load_ref = handle->world_save_ref = handle->world_load_ref = LUA_NOREF;
+    handle->world_exit_ref = LUA_NOREF;
     handle->gui_ref = LUA_NOREF;
     handle->net_recv_refs.clear();
 }

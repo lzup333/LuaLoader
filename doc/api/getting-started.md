@@ -92,6 +92,7 @@ Mod ID 不在这里重复声明。`Info.json.pkgId` 经 TEFKernel 解析后是�
 | `on_load(mod)` | 激活本地角色时读取角色伴生存档 |
 | `on_world_load(mod)` | 本地世界加载成功后读取世界伴生存档 |
 | `on_world_save(mod)` | 本地世界写档方法返回后保存世界伴生数据 |
+| `on_world_exit(mod)` | 保存并退出流程结束后，在主线程清理旧世界的运行状态 |
 | `on_gui(mod)` | GUI 帧内调用；未定义则不给 Mod 创建默认窗口 |
 
 读写伴生存档请看 [角色和世界伴生存档](mod.md#角色和世界伴生存档)。

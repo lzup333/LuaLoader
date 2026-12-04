@@ -8,6 +8,7 @@
 #include "patchlib/struct/string.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -36,7 +37,9 @@ thread_local Session *current = nullptr;
 thread_local bool dispatching = false;
 std::mutex file_lock;
 
-patch_hook_id_t hooks[3] = {PATCH_HOOK_INVALID_ID, PATCH_HOOK_INVALID_ID, PATCH_HOOK_INVALID_ID};
+patch_hook_id_t hooks[] = {PATCH_HOOK_INVALID_ID, PATCH_HOOK_INVALID_ID, PATCH_HOOK_INVALID_ID,
+                           PATCH_HOOK_INVALID_ID, PATCH_HOOK_INVALID_ID};
+std::atomic<bool> world_exit_pending{false};
 patch_handle_t path_getter{}, cloud_getter{}, world_field{}, world_loaded{}, world_failed{};
 
 Json encode(lua_State *L, int i, int depth, size_t &budget) {
@@ -322,6 +325,18 @@ void world_load_done(patch_handle_t, void **, void *, const patch_method_signatu
         world_event(Event::WorldLoad);
 }
 
+void world_exit_done(patch_handle_t, void **, void *, const patch_method_signature_t *) {
+    // 原版可能在后台线程保存并退出，Lua 清理放到主线程执行。
+    world_exit_pending.store(true);
+}
+
+void dispatch_world_exit(patch_handle_t, void **, void *, const patch_method_signature_t *) {
+    if (!world_exit_pending.exchange(false))
+        return;
+    for (const auto &entry : core::lua_mod_handles)
+        lua_engine::call_on_world_exit(entry.second);
+}
+
 void hook(size_t index, const char *ns, const char *type, const char *name, int argc,
           void (*postfix)(patch_handle_t, void **, void *, const patch_method_signature_t *)) {
     auto cls = patchlib_type_get_type(ns, type);
@@ -369,6 +384,9 @@ void install() {
     patchlib_free(gen);
 
     hook(0, "Terraria.IO", "PlayerFileData", "SetAsActive", 0, player_loaded);
+    hook(3, "Terraria", "Main", "Update", 1, dispatch_world_exit);
+    if (hooks[3] != PATCH_HOOK_INVALID_ID)
+        hook(4, "Terraria", "WorldGen", "SaveAndQuitCallBack", 1, world_exit_done);
 #if defined(__ANDROID__)
     hook(1, "Terraria.IO", "WorldFile", "InternalSaveWorld", 2, world_saved);
     hook(2, "Terraria.IO", "WorldFile", "LoadWorld", 1, world_load_done);
@@ -384,6 +402,7 @@ void shutdown() {
             patchlib_uninstall_hook(id);
         id = PATCH_HOOK_INVALID_ID;
     }
+    world_exit_pending.store(false);
     for (auto *handle : {&path_getter, &cloud_getter, &world_field, &world_loaded, &world_failed}) {
         patchlib_free(*handle);
         *handle = nullptr;

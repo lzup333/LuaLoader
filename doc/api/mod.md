@@ -25,6 +25,9 @@
 | `on_save(ctx)` | `.plr.tef.ll` | 原版角色写档方法返回后 |
 | `on_world_load(ctx)` | `.wld.tef.ll` | 原版世界加载成功后 |
 | `on_world_save(ctx)` | `.wld.tef.ll` | 原版世界写档方法返回后 |
+| `on_world_exit(ctx)` | — | 保存并退出流程结束后，在主线程调用 |
+
+`on_world_exit` 适合清空面板、临时缓存或旧世界的引用。普通保存和自动存档不会触发它，调用时也不会打开伴生存档写入上下文。
 
 ```lua
 local visits = 0
