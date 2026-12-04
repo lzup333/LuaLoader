@@ -421,8 +421,19 @@ extern bool g_mouse_pressed;
 extern bool g_mouse_right_down;
 #if defined(__ANDROID__)
 extern bool g_mouse_released;
+extern float g_mouse_x, g_mouse_y;
 bool g_item_slot_release_used = false;
 bool has_carried_item();
+terraria_item_slot_t *g_selected_item_slot = nullptr;
+terraria_item_slot_t *g_dragged_item_slot = nullptr;
+bool g_item_drag_picked_up = false;
+bool g_item_drag_handed_off = false;
+float g_item_drag_x = 0, g_item_drag_y = 0;
+
+bool item_slot_drag_moved() {
+    return g_mouse_x != -FLT_MAX && g_mouse_y != -FLT_MAX &&
+           std::hypot(g_mouse_x - g_item_drag_x, g_mouse_y - g_item_drag_y) >= 6.0f;
+}
 #endif
 
 void destroy_item_slots(const std::string *mod_id = nullptr) {
@@ -431,6 +442,12 @@ void destroy_item_slots(const std::string *mod_id = nullptr) {
             ++it;
             continue;
         }
+#if defined(__ANDROID__)
+        if (g_selected_item_slot == it->second)
+            g_selected_item_slot = nullptr;
+        if (g_dragged_item_slot == it->second)
+            g_dragged_item_slot = nullptr;
+#endif
         terraria_item_slot_destroy(it->second);
         it = g_item_slots.erase(it);
     }
@@ -605,12 +622,26 @@ void flush_cmds() {
                 const bool old_right = read_bool(g_gfx.a_mouse_right, false);
                 bool interact = cmd.allow_interact;
 #if defined(__ANDROID__)
-                // 空手轻点时生成掉落物，携带物品时仍在松手时放入。
-                const bool released = interact && g_mouse_released && !g_item_slot_release_used;
-                g_item_slot_release_used |= released;
-                interact = released && has_carried_item();
-                if (released && !interact)
-                    terraria_item_slot_drop(cmd.item_slot);
+                const bool carried = interact && has_carried_item();
+                if (interact && g_mouse_pressed && !carried && !g_dragged_item_slot) {
+                    int type = 0, stack = 0;
+                    if (terraria_item_slot_get_item(cmd.item_slot, &type, &stack) &&
+                        type > 0 && stack > 0) {
+                        g_selected_item_slot = g_dragged_item_slot = cmd.item_slot;
+                        g_item_drag_picked_up = g_item_drag_handed_off = false;
+                        g_item_drag_x = g_mouse_x;
+                        g_item_drag_y = g_mouse_y;
+                    }
+                }
+                // 从起始格拿起后，原版背包直接接收同一个 MouseItem。
+                const bool pickup = g_dragged_item_slot == cmd.item_slot && g_mouse_down &&
+                                    !g_item_drag_picked_up &&
+                                    item_slot_drag_moved() && !has_carried_item();
+                const bool deposit = carried && g_mouse_released && !g_item_slot_release_used &&
+                                     !g_item_drag_handed_off &&
+                                     g_dragged_item_slot != cmd.item_slot;
+                g_item_slot_release_used |= deposit;
+                interact = pickup || deposit;
                 write_bool(g_gfx.a_mouse_left, interact);
                 write_bool(g_gfx.a_mouse_left_release, interact);
                 write_bool(g_gfx.a_mouse_right, false);
@@ -619,7 +650,15 @@ void flush_cmds() {
                 write_bool(g_gfx.a_mouse_left_release, g_mouse_pressed);
                 write_bool(g_gfx.a_mouse_right, g_mouse_right_down);
 #endif
+#if defined(__ANDROID__)
+                const bool selected = g_selected_item_slot == cmd.item_slot;
+                terraria_item_slot_draw_pe(cmd.item_slot, g_sb, cmd.x, cmd.y, interact,
+                                           carried || selected, selected);
+                if (pickup)
+                    g_item_drag_picked_up = has_carried_item();
+#else
                 terraria_item_slot_draw(cmd.item_slot, g_sb, cmd.x, cmd.y, interact);
+#endif
                 write_bool(g_gfx.a_mouse_left, old_left);
                 write_bool(g_gfx.a_mouse_left_release, old_release);
                 write_bool(g_gfx.a_mouse_right, old_right);
@@ -892,9 +931,10 @@ void update_input() {
                 const bool is_down = (*down_ptr != 0);
                 const Vec2 ui_pos = fn_adjust(*pos_ptr);
                 const bool in_gui = point_in_gui(ui_pos.x, ui_pos.y);
+                const bool slot_drag = g_dragged_item_slot && g_active_cursor_valid;
 
                 if (is_down) {
-                    if (in_gui || cursor_captured(c) || (!g_drag_id.empty() && g_prev_mouse_down) ||
+                    if (slot_drag || in_gui || cursor_captured(c) || (!g_drag_id.empty() && g_prev_mouse_down) ||
                         (!g_slider_active.empty() && g_prev_mouse_down)) {
                         active_cursor = c;
                         if (id_ptr) {
@@ -910,7 +950,7 @@ void update_input() {
                             if (p)
                                 *p = 1;
                         }
-                        if (g_gfx.f_cursor_ignore) {
+                        if (!g_item_drag_handed_off && g_gfx.f_cursor_ignore) {
                             auto *p =
                                 static_cast<unsigned char *>(patchlib_field_get_pointer(g_gfx.f_cursor_ignore, c));
                             if (p)
@@ -919,7 +959,7 @@ void update_input() {
                         break;
                     }
                 } else if (g_prev_mouse_down &&
-                           (in_gui || cursor_captured(c) || !g_drag_id.empty() || !g_slider_active.empty())) {
+                           (slot_drag || in_gui || cursor_captured(c) || !g_drag_id.empty() || !g_slider_active.empty())) {
                     active_cursor = c;
                     active_ui_pos = ui_pos;
                     touch_down = false;

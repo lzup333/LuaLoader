@@ -46,6 +46,7 @@ static bool g_initialized = false;
 #if defined(__ANDROID__)
 static patch_handle_t g_array_set_value;
 static patch_handle_t g_spawn_item;
+static patch_handle_t g_cursor_highlight, g_select_highlight, g_highlight_scale;
 static patch_handle_t g_position;
 static patch_handle_t g_prefix;
 static patch_handle_t g_game_menu_field;
@@ -140,6 +141,9 @@ static void init_item_slots(void) {
     if (!patchlib_is_valid(g_game_menu_field))
         g_game_menu_getter = property_getter(main, "gameMenu");
     g_handle = patchlib_type_get_method_by_param_count(item_slot, "Handle", 3);
+    g_cursor_highlight = patchlib_type_get_field(item_slot, "CursorHighlight");
+    g_select_highlight = patchlib_type_get_field(item_slot, "SelectHighlight");
+    g_highlight_scale = patchlib_type_get_field(item_slot, "HighlightScale");
 #else
     g_handle = patchlib_type_get_method_by_param_count(item_slot, "Handle", 4);
 #endif
@@ -324,9 +328,15 @@ bool terraria_item_slot_drop(terraria_item_slot_t *slot) {
 }
 #endif
 
+#if defined(__ANDROID__)
+bool terraria_item_slot_draw_pe(terraria_item_slot_t *slot,
+                             patch_handle_t sprite_batch, float x, float y,
+                             bool allow_interact, bool hover, bool selected) {
+#else
 bool terraria_item_slot_draw(terraria_item_slot_t *slot,
                              patch_handle_t sprite_batch, const float x,
                              const float y, const bool allow_interact) {
+#endif
     if (!slot || !patchlib_is_valid(slot->items) ||
         !patchlib_is_valid(sprite_batch) || !g_ready)
         return false;
@@ -364,7 +374,12 @@ bool terraria_item_slot_draw(terraria_item_slot_t *slot,
 
     int index = 0;
     /* 默认槽只在绘制时避开背包快捷栏上下文，交互仍使用调用方指定的上下文。 */
+#if defined(__ANDROID__)
+    // PE 的箱子格支持原版选中高亮，也不受合成过滤和复制模式的格子样式影响。
+    int draw_context = slot->context == 0 ? 3 : slot->context;
+#else
     int draw_context = slot->context == 0 ? 22 : slot->context;
+#endif
     xna_vector2_t position = {x, y};
     unsigned char transparent[16] = {0};
     void *draw_args[6] = {&sprite_batch, &slot->items, &draw_context,
@@ -374,8 +389,26 @@ bool terraria_item_slot_draw(terraria_item_slot_t *slot,
     typedef void (*draw_fn_t)(void *, void *, int, int, xna_vector2_t, xna_color_t, void *);
     draw_fn_t draw = (draw_fn_t) patchlib_method_get_pointer(g_draw);
     if (!draw) return false;
+    // 与原版 UI 一样，在交互完成后、绘制之前设置高亮。
+    bool old_hover = false, old_selected = false;
+    float old_scale = 0, highlight_scale = -1;
+    const bool highlight_available = patchlib_is_valid(g_cursor_highlight) &&
+        patchlib_is_valid(g_select_highlight) && patchlib_is_valid(g_highlight_scale);
+    if (highlight_available) {
+        patchlib_field_get_value(g_cursor_highlight, NULL, &old_hover);
+        patchlib_field_get_value(g_select_highlight, NULL, &old_selected);
+        patchlib_field_get_value(g_highlight_scale, NULL, &old_scale);
+        patchlib_field_set_value(g_cursor_highlight, NULL, &hover);
+        patchlib_field_set_value(g_select_highlight, NULL, &selected);
+        patchlib_field_set_value(g_highlight_scale, NULL, &highlight_scale);
+    }
     draw(sprite_batch, slot->items, draw_context, index, position,
          (xna_color_t) {0, 0, 0, 0}, NULL);
+    if (highlight_available) {
+        patchlib_field_set_value(g_cursor_highlight, NULL, &old_hover);
+        patchlib_field_set_value(g_select_highlight, NULL, &old_selected);
+        patchlib_field_set_value(g_highlight_scale, NULL, &old_scale);
+    }
     return true;
 #else
     return patchlib_method_invoke_args(g_draw, PATCH_NULL, PATCH_NULL, draw_args);

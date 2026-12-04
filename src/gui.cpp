@@ -216,10 +216,20 @@ void install() {
         patchlib_free(input_cls);
     }
     g_m_carried_item_layer = get_method(main_type, "DrawInterface_38_MouseCarriedObject", 0);
+#if defined(__ANDROID__)
+    if (g_m_carried_item_layer)
+        g_carried_draw_hook = patchlib_install_prepost_hook(g_m_carried_item_layer, defer_carried_draw, nullptr);
+#endif
     patchlib_free(main_type);
 
     // 在手机控制器分发输入前捕获触点。
 #if defined(__ANDROID__)
+    const auto player_type = patchlib_type_get_type("Terraria", "Player");
+    const auto main_class = patchlib_type_get_type("Terraria", "Main");
+    g_item_drag_local_player = get_method(main_class, "get_LocalPlayer", 0);
+    const auto drop_check = get_method(player_type, "dropItemCheck", 0);
+    if (drop_check && g_item_drag_local_player)
+        g_item_drop_hook = patchlib_install_prepost_hook(drop_check, protect_dragged_item, nullptr);
     const auto layer_type = patchlib_type_get_type("", "CursorInputLayer");
     const auto layer_update =
         layer_type ? patchlib_type_get_method_by_param_count(layer_type, "UpdateCursor", 1) : nullptr;
@@ -282,6 +292,12 @@ void shutdown() {
         patchlib_uninstall_hook(g_pi_hook);
         g_pi_hook = PATCH_HOOK_INVALID_ID;
     }
+#if defined(__ANDROID__)
+    if (g_carried_draw_hook != PATCH_HOOK_INVALID_ID)
+        patchlib_uninstall_hook(g_carried_draw_hook);
+    g_carried_draw_hook = PATCH_HOOK_INVALID_ID;
+    g_carried_draw_pending = g_carried_draw_replaying = false;
+#endif
     patchlib_free(g_m_carried_item_layer);
     g_m_carried_item_layer = nullptr;
 #if defined(__ANDROID__)
@@ -289,6 +305,10 @@ void shutdown() {
         patchlib_uninstall_hook(g_layer_hook);
     if (g_cursor_list_hook != PATCH_HOOK_INVALID_ID)
         patchlib_uninstall_hook(g_cursor_list_hook);
+    if (g_item_drop_hook != PATCH_HOOK_INVALID_ID)
+        patchlib_uninstall_hook(g_item_drop_hook);
+    g_item_drop_hook = PATCH_HOOK_INVALID_ID;
+    g_item_drag_local_player = nullptr;
     g_layer_hook = g_cursor_list_hook = PATCH_HOOK_INVALID_ID;
     g_captured_touches.clear();
 #endif

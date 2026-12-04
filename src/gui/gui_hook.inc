@@ -27,6 +27,19 @@ void ensure_input_frame();
 #if defined(__ANDROID__)
 patch_hook_id_t g_layer_hook = PATCH_HOOK_INVALID_ID;
 patch_hook_id_t g_cursor_list_hook = PATCH_HOOK_INVALID_ID;
+patch_hook_id_t g_item_drop_hook = PATCH_HOOK_INVALID_ID;
+patch_hook_id_t g_carried_draw_hook = PATCH_HOOK_INVALID_ID;
+bool g_carried_draw_pending = false;
+bool g_carried_draw_replaying = false;
+patch_handle_t g_item_drag_local_player = nullptr;
+
+bool protect_dragged_item(patch_handle_t player, void **, const patch_method_signature_t *, void *) {
+    if (!g_dragged_item_slot || !g_item_drag_local_player || !has_carried_item())
+        return false;
+    patch_handle_t local = nullptr;
+    return patchlib_method_invoke_args(g_item_drag_local_player, nullptr, &local, nullptr) &&
+           local && player == local;
+}
 std::unordered_map<int, bool> g_captured_touches;
 
 /// 这个手指（cursor id）是否已被 GUI 捕获（从按下到抬起都算）。
@@ -77,6 +90,25 @@ bool capture_cursor(void *cursor) {
     if (!adjust)
         return false;
     const Vec2 pos = adjust(*position);
+    if (g_dragged_item_slot && g_active_cursor_valid && *id == g_active_cursor_id &&
+        (g_item_drag_handed_off || (g_item_drag_picked_up && !point_in_gui(pos.x, pos.y)))) {
+        g_item_drag_handed_off = true;
+        // 触点离开面板后交还给原版背包，世界输入仍保持屏蔽。
+        g_captured_touches.erase(*id);
+        if (g_gfx.f_cursor_ignore) {
+            auto *ignored = static_cast<unsigned char *>(
+                patchlib_field_get_pointer(g_gfx.f_cursor_ignore, cursor));
+            if (ignored)
+                *ignored = 0;
+        }
+        if (g_gfx.f_cursor_ignore_world) {
+            auto *ignored = static_cast<unsigned char *>(
+                patchlib_field_get_pointer(g_gfx.f_cursor_ignore_world, cursor));
+            if (ignored)
+                *ignored = 1;
+        }
+        return false;
+    }
     // Once claimed, keep this finger captured through its release frame.
     if (*down && point_in_gui(pos.x, pos.y))
         g_captured_touches[*id] = true;
@@ -179,6 +211,11 @@ void update_after_input() {
                 if (!pos_ptr || !down_ptr || *down_ptr == 0)
                     continue;
 
+                if (g_item_drag_handed_off && g_active_cursor_valid && g_gfx.f_cursor_id) {
+                    auto *id = static_cast<int *>(patchlib_field_get_pointer(g_gfx.f_cursor_id, c));
+                    if (id && *id == g_active_cursor_id)
+                        continue;
+                }
                 const Vec2 ui_pos = fn_adjust(*pos_ptr);
                 if (point_in_gui(ui_pos.x, ui_pos.y) || cursor_captured(c)) {
                     if (g_gfx.f_cursor_ignore_world) {
@@ -856,8 +893,11 @@ void finalize_gui_frame() {
     g_click_state.finish(g_mouse_down, g_mouse_released);
 
 #if defined(__ANDROID__)
-    if (!g_mouse_down)
+    if (!g_mouse_down) {
         g_active_cursor_valid = false;
+        g_dragged_item_slot = nullptr;
+        g_item_drag_picked_up = g_item_drag_handed_off = false;
+    }
     release_finished_touches();
 #endif
 
@@ -923,10 +963,28 @@ bool has_carried_item() {
     return has_item;
 }
 
+#if defined(__ANDROID__)
+bool defer_carried_draw(patch_handle_t, void **, const patch_method_signature_t *, void *) {
+    if (g_carried_draw_replaying || !g_installed || !g_gfx.usable ||
+        read_bool(g_gfx.a_show_splash, false) ||
+        g_mouse_x == -FLT_MAX || g_mouse_y == -FLT_MAX ||
+        (!g_item_drag_picked_up && !point_in_gui(g_mouse_x, g_mouse_y)) ||
+        !has_carried_item())
+        return false;
+    // 原版这一遍被跳过，帧末用同一个方法绘制一次。
+    g_carried_draw_pending = true;
+    return true;
+}
+#endif
+
 void redraw_game_cursor(patch_handle_t main_instance) {
+#if defined(__ANDROID__)
+    if (!g_carried_draw_pending)
+        return;
+    g_carried_draw_pending = false;
+#else
     if (!g_need_cursor_redraw)
         return;
-#if !defined(__ANDROID__)
     if (!g_m_cursor_layer) {
         patch_handle_t main_t = patchlib_type_get_type("Terraria", "Main");
         if (main_t && patchlib_is_valid(main_t)) {
@@ -946,8 +1004,34 @@ void redraw_game_cursor(patch_handle_t main_instance) {
     if (patchlib_is_valid(g_m_cursor_layer))
         patchlib_method_invoke_args(g_m_cursor_layer, PATCH_NULL, nullptr, nullptr);
 #endif
-    if (g_m_carried_item_layer && has_carried_item())
+    if (g_m_carried_item_layer && has_carried_item()) {
+#if defined(__ANDROID__)
+        // 原版携带物品读取 Main.mouseX/Y，面板捕获触点时这两个值可能停在旧位置。
+        const auto &mx = g_gfx.a_mouse_x;
+        const auto &my = g_gfx.a_mouse_y;
+        int old_x = read_int(mx), old_y = read_int(my);
+        int x = 0, y = 0;
+        const bool use_touch = mx.setter && my.setter && g_mouse_x != -FLT_MAX && g_mouse_y != -FLT_MAX;
+        auto set_position = [&](int &px, int &py) {
+            void *args_x[] = {&px};
+            void *args_y[] = {&py};
+            patchlib_method_invoke_args(mx.setter, nullptr, nullptr, args_x);
+            patchlib_method_invoke_args(my.setter, nullptr, nullptr, args_y);
+        };
+        if (use_touch) {
+            x = static_cast<int>(g_mouse_x);
+            y = static_cast<int>(g_mouse_y);
+            set_position(x, y);
+        }
+        g_carried_draw_replaying = true;
+#endif
         patchlib_method_invoke_args(g_m_carried_item_layer, main_instance, nullptr, nullptr);
+#if defined(__ANDROID__)
+        g_carried_draw_replaying = false;
+        if (use_touch)
+            set_position(old_x, old_y);
+#endif
+    }
     sb_end();
     g_sb = nullptr;
     patchlib_free(sb);
