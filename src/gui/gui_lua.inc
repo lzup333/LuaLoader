@@ -264,7 +264,7 @@ terraria_item_slot_t *find_item_slot(lua_State *L, const char *id,
     return slot;
 }
 
-/// mod.gui.item_slot(id[, context=0[, allow_interact=true]]) -> type, stack
+/// mod.gui.item_slot(id[, context=0[, allow_interact=true]]) -> type, stack, prefix
 int l_gui_item_slot(lua_State *L) {
     const char *id = luaL_checkstring(L, 1);
     const int context = static_cast<int>(luaL_optinteger(L, 2, 0));
@@ -288,34 +288,38 @@ int l_gui_item_slot(lua_State *L) {
         }
     }
 
-    int type = 0, stack = 0;
-    terraria_item_slot_get_item(slot, &type, &stack);
+    int type = 0, stack = 0, prefix = 0;
+    terraria_item_slot_get_item(slot, &type, &stack, &prefix);
     lua_pushinteger(L, type);
     lua_pushinteger(L, stack);
-    return 2;
+    lua_pushinteger(L, prefix);
+    return 3;
 }
 
-/// mod.gui.set_item_slot(id, type[, stack=1]) -> bool
+/// mod.gui.set_item_slot(id, type[, stack=1[, prefix=0]]) -> bool
 int l_gui_set_item_slot(lua_State *L) {
     const char *id = luaL_checkstring(L, 1);
     const int type = static_cast<int>(luaL_checkinteger(L, 2));
     const int stack = static_cast<int>(luaL_optinteger(L, 3, 1));
+    const lua_Integer prefix = luaL_optinteger(L, 4, 0);
+    luaL_argcheck(L, prefix >= 0 && prefix <= 255, 4, "词缀 ID 必须在 0 到 255 之间");
     terraria_item_slot_t *slot = find_item_slot(L, id, true);
-    const bool ok = slot && terraria_item_slot_set_item(slot, type, stack);
+    const bool ok = slot && terraria_item_slot_set_item(slot, type, stack, static_cast<int>(prefix));
     lua_pushboolean(L, ok);
     return 1;
 }
 
-/// mod.gui.get_item_slot(id) -> type, stack
+/// mod.gui.get_item_slot(id) -> type, stack, prefix
 int l_gui_get_item_slot(lua_State *L) {
     const char *id = luaL_checkstring(L, 1);
     terraria_item_slot_t *slot = find_item_slot(L, id, false);
-    int type = 0, stack = 0;
+    int type = 0, stack = 0, prefix = 0;
     if (slot)
-        terraria_item_slot_get_item(slot, &type, &stack);
+        terraria_item_slot_get_item(slot, &type, &stack, &prefix);
     lua_pushinteger(L, type);
     lua_pushinteger(L, stack);
-    return 2;
+    lua_pushinteger(L, prefix);
+    return 3;
 }
 
 /// mod.gui.clear_item_slot(id)

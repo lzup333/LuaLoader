@@ -143,7 +143,8 @@ static bool validate_lifecycle_table(lua_State *L, const int table_idx, std::str
             return false;
         }
         const std::string key = lua_tostring(L, -2);
-        if (key != "init" && key != "on_save" && key != "on_gui") {
+        if (key != "init" && key != "on_save" && key != "on_gui" &&
+            key != "on_load" && key != "on_world_save" && key != "on_world_load") {
             err = "entry lifecycle table: unknown field '" + key + "'";
             lua_pop(L, 2);
             return false;
@@ -236,6 +237,9 @@ bool load(lua_mod_handle_t *handle, const std::string &config_path, const std::s
     if (!validate_lifecycle_table(L, lifecycle, err) ||
         !ref_lifecycle_field(L, lifecycle, "init", handle->init_ref, err) ||
         !ref_lifecycle_field(L, lifecycle, "on_save", handle->save_ref, err) ||
+        !ref_lifecycle_field(L, lifecycle, "on_load", handle->load_ref, err) ||
+        !ref_lifecycle_field(L, lifecycle, "on_world_save", handle->world_save_ref, err) ||
+        !ref_lifecycle_field(L, lifecycle, "on_world_load", handle->world_load_ref, err) ||
         !ref_lifecycle_field(L, lifecycle, "on_gui", handle->gui_ref, err)) {
         lua_pop(L, 1);
         close(handle);
@@ -301,6 +305,7 @@ void close(lua_mod_handle_t *handle) {
     // 4) 清掉注册表引用/网络回调，避免悬垂。
     handle->init_ref = LUA_NOREF;
     handle->save_ref = LUA_NOREF;
+    handle->load_ref = handle->world_save_ref = handle->world_load_ref = LUA_NOREF;
     handle->gui_ref = LUA_NOREF;
     handle->net_recv_refs.clear();
 }

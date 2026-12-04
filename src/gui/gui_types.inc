@@ -625,7 +625,7 @@ void flush_cmds() {
                 const bool carried = interact && has_carried_item();
                 if (interact && g_mouse_pressed && !carried && !g_dragged_item_slot) {
                     int type = 0, stack = 0;
-                    if (terraria_item_slot_get_item(cmd.item_slot, &type, &stack) &&
+                    if (terraria_item_slot_get_item(cmd.item_slot, &type, &stack, nullptr) &&
                         type > 0 && stack > 0) {
                         g_selected_item_slot = g_dragged_item_slot = cmd.item_slot;
                         g_item_drag_picked_up = g_item_drag_handed_off = false;

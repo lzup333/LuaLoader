@@ -31,6 +31,8 @@ static patch_handle_t g_item_ctor = PATCH_NULL;
 static patch_handle_t g_set_defaults = PATCH_NULL;
 static patch_handle_t g_item_type_field = PATCH_NULL;
 static patch_handle_t g_item_stack_field = PATCH_NULL;
+static patch_handle_t g_prefix = PATCH_NULL;
+static patch_handle_t g_apply_prefix = PATCH_NULL;
 static patch_handle_t g_handle = PATCH_NULL;
 static patch_handle_t g_draw = PATCH_NULL;
 static patch_handle_t g_mouse_x_field = PATCH_NULL;
@@ -48,7 +50,6 @@ static patch_handle_t g_array_set_value;
 static patch_handle_t g_spawn_item;
 static patch_handle_t g_cursor_highlight, g_select_highlight, g_highlight_scale;
 static patch_handle_t g_position;
-static patch_handle_t g_prefix;
 static patch_handle_t g_game_menu_field;
 static patch_handle_t g_game_menu_getter;
 #endif
@@ -131,9 +132,10 @@ static void init_item_slots(void) {
             patchlib_type_get_method_by_param_count(g_item_type, "SetDefaults", 2);
     g_item_type_field = patchlib_type_get_field(g_item_type, "type");
     g_item_stack_field = patchlib_type_get_field(g_item_type, "stack");
+    g_prefix = patchlib_type_get_field(g_item_type, "prefix");
+    g_apply_prefix = patchlib_type_get_method_by_param_count(g_item_type, "Prefix", 1);
 #if defined(__ANDROID__)
     g_spawn_item = patchlib_type_get_method_by_param_count(g_item_type, "NewItem", 9);
-    g_prefix = patchlib_type_get_field(g_item_type, "prefix");
     patch_handle_t entity = patchlib_type_get_type("Terraria", "Entity");
     if (patchlib_is_valid(entity))
         g_position = patchlib_type_get_field(entity, "position");
@@ -239,12 +241,13 @@ void terraria_item_slot_destroy(terraria_item_slot_t *slot) {
 }
 
 bool terraria_item_slot_set_item(terraria_item_slot_t *slot, int type,
-                                 int stack) {
+                                 int stack, int prefix) {
     if (!slot || !patchlib_is_valid(slot->items))
         return false;
     if (type <= 0 || stack <= 0) {
         type = 0;
         stack = 0;
+        prefix = 0;
     }
     /* 按钮填充创建独立物品，避免原地修改原版拖放逻辑可能仍持有的实例。 */
     patch_handle_t item = PATCH_NULL;
@@ -265,6 +268,17 @@ bool terraria_item_slot_set_item(terraria_item_slot_t *slot, int type,
     void *args[2] = {&type, &variant};
     bool ok = patchlib_method_invoke_args(g_set_defaults, item, PATCH_NULL, args);
 #endif
+    if (ok && prefix > 0) {
+        unsigned char applied[16] = {0};
+        unsigned char actual = 0;
+        void *prefix_args[] = {&prefix};
+        ok = patchlib_is_valid(g_apply_prefix) && patchlib_is_valid(g_prefix) &&
+             patchlib_method_invoke_args(g_apply_prefix, item, applied, prefix_args) && applied[0];
+        if (ok) {
+            patchlib_field_get_value(g_prefix, item, &actual);
+            ok = actual == prefix;
+        }
+    }
     if (ok) {
         patchlib_field_set_value(g_item_stack_field, item, &stack);
         ok = store_slot_item(slot, item);
@@ -274,18 +288,24 @@ bool terraria_item_slot_set_item(terraria_item_slot_t *slot, int type,
 }
 
 bool terraria_item_slot_get_item(const terraria_item_slot_t *slot, int *type,
-                                 int *stack) {
+                                 int *stack, int *prefix) {
     patch_handle_t item = PATCH_NULL;
     if (!type || !stack || !slot_item(slot, &item))
         return false;
     patchlib_field_get_value(g_item_type_field, item, type);
     patchlib_field_get_value(g_item_stack_field, item, stack);
+    if (prefix) {
+        unsigned char value = 0;
+        if (*type > 0 && *stack > 0 && patchlib_is_valid(g_prefix))
+            patchlib_field_get_value(g_prefix, item, &value);
+        *prefix = value;
+    }
     patchlib_free(item);
     return true;
 }
 
 void terraria_item_slot_clear(terraria_item_slot_t *slot) {
-    terraria_item_slot_set_item(slot, 0, 0);
+    terraria_item_slot_set_item(slot, 0, 0, 0);
 }
 
 #if defined(__ANDROID__)

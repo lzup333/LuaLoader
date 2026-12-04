@@ -54,20 +54,27 @@ mod.controls.register{ id="open_panel", name="打开面板", key="K", on_press=f
 
 ```lua
 function lifecycle.on_gui(ctx)
-    local type, stack = mod.gui.item_slot("material")
-    mod.gui.same_line()
-    mod.gui.text((type == 0) and "放入材料" or ("物品 %d × %d"):format(type, stack))
+    local item_type, stack = ctx.gui.item_slot("material")
+    ctx.gui.same_line()
+    ctx.gui.text(item_type == 0 and "放入材料" or ("物品 %d × %d"):format(item_type, stack))
 end
 ```
 
-槽位按 `Mod + id` 持久存在，支持原版拿取、放入和堆叠行为。相关接口：
+槽位按窗口和 `id` 保留在内存中，每帧用同一个 `id` 绘制即可。默认窗口和具名窗口的槽位各自独立，具名窗口的读写请在它的 `draw` 回调里调用。
 
-- `item_slot(id, context=0, allow_interact=true) -> type, stack`：绘制并读取物品格。
-- `set_item_slot(id, type, stack=1) -> bool`：设置格中物品。
-- `get_item_slot(id) -> type, stack`：读取物品，不要求当前正在绘制窗口。
+- **PC**：使用鼠标按原版物品格的方式拿取、放入和堆叠。
+- **PE**：轻点有物品的格子可选中并高亮，按住拖动可拿起。打开原版背包后，可以拖出面板并放到原版背包格。把携带物品拖到面板里时，目标格会高亮，松手时放入。
+
+相关接口：
+
+- `item_slot(id, context=0, allow_interact=true) -> type, stack, prefix`：排入当前布局并读取物品格，空格返回 `0, 0, 0`。普通格用默认上下文，展示格可传 `false` 禁用交互。
+- `set_item_slot(id, type, stack=1, prefix=0) -> bool`：替换格中物品。槽位不存在时按默认上下文创建。词缀 ID 为 `0` 时不附加词缀，非零时调用原版词缀逻辑。无法应用指定词缀时返回 `false`，保留原有物品。
+- `get_item_slot(id) -> type, stack, prefix`：读取物品，不要求当前正在绘制窗口。第三个值是原版词缀 ID，`0` 表示无词缀。
 - `clear_item_slot(id)`：清空物品格。
 
-Mod 卸载时槽位会自动销毁；格中物品不会自动保存或返还，需要 Mod 自行处理。
+绘制和原版交互在 Lua 回调返回后执行，因此本帧点击或拖放产生的变化通常在下一帧读到。
+
+Mod 卸载时槽位会自动销毁。格中物品和选中状态都是运行时数据，不会写入角色存档，也不会自动返还物品。
 
 ## 生命周期单窗口（`on_gui`）
 

@@ -25,6 +25,7 @@
  *******************************************************************************/
 
 #include "core.hpp"
+#include "companion_save.hpp"
 #include "lua_api.hpp"
 
 #include <cstdlib>
@@ -83,7 +84,8 @@ void player_save_postfix(patch_handle_t instance, void **args, void *result,
     (void)args;
     (void)result;
     (void)signature;
-    lualoader::core::call_all_on_save();
+    lualoader::companion_save::player_saved(args && args[0] ?
+        *static_cast<patch_handle_t *>(args[0]) : nullptr);
 }
 
 void install_player_save_hook() {
@@ -385,6 +387,7 @@ ml_result_t lualoader::core::init_ml(ml_entry_t *ml_entry) {
     logger::init_mod();
 
     install_player_save_hook();
+    companion_save::install();
 
     // 联机：注册内核 Mod 消息回调（客户端发包 → 服务端这里分发）
     terraria_net_set_mod_message_handler(on_mod_message);
@@ -425,6 +428,7 @@ ml_result_t lualoader::core::cleanup_ml(ml_entry_t *ml_entry) {
 
     terraria_net_set_mod_message_handler(nullptr);
     uninstall_player_save_hook();
+    companion_save::shutdown();
 
 #ifdef LUALOADER_GUI
     gui::shutdown();

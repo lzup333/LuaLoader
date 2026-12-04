@@ -4,6 +4,7 @@
 #include "keybind.hpp"
 #endif
 #include "api_internal.hpp"
+#include "companion_save.hpp"
 
 namespace lualoader::lua_api {
 
@@ -137,6 +138,7 @@ void register_api(lua_State *L, lua_mod_handle_t *handle) {
     lua_newtable(L);
     add_recipe(L);
     lua_setfield(L, -2, "recipe");
+    lualoader::companion_save::register_api(L);
 
 #ifdef LUALOADER_GUI
     lualoader::gui::register_api(L, handle);

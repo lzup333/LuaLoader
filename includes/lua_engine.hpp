@@ -51,6 +51,9 @@ struct lua_mod_handle_t {
     lua_mod_info_t info;
     int init_ref{LUA_NOREF};                            ///< 入口模块返回值中的 init
     int save_ref{LUA_NOREF};                            ///< 入口模块返回值中的 on_save
+    int load_ref{LUA_NOREF};
+    int world_save_ref{LUA_NOREF};
+    int world_load_ref{LUA_NOREF};
     int gui_ref{LUA_NOREF};                             ///< 入口模块返回值中的 on_gui
     std::unordered_map<std::string, int> net_recv_refs; ///< mod.net.on 按频道注册的服务端收包回调
     std::vector<int> hook_slots;                        ///< 该 Mod 申请的钩子槽位（用于卸载时清理）

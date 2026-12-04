@@ -10,8 +10,8 @@ extern "C" {
 typedef struct terraria_item_slot_t terraria_item_slot_t;
 terraria_item_slot_t *terraria_item_slot_create(int context);
 void terraria_item_slot_destroy(terraria_item_slot_t *slot);
-bool terraria_item_slot_set_item(terraria_item_slot_t *slot, int type, int stack);
-bool terraria_item_slot_get_item(const terraria_item_slot_t *slot, int *type, int *stack);
+bool terraria_item_slot_set_item(terraria_item_slot_t *slot, int type, int stack, int prefix);
+bool terraria_item_slot_get_item(const terraria_item_slot_t *slot, int *type, int *stack, int *prefix);
 void terraria_item_slot_clear(terraria_item_slot_t *slot);
 #if defined(__ANDROID__)
 bool terraria_item_slot_drop(terraria_item_slot_t *slot);

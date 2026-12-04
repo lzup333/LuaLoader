@@ -25,6 +25,7 @@ add_subdirectory(lib/libffi)
 # 原生 GUI：直接使用游戏自带的 XNA/Unity SpriteBatch 绘制，不再依赖 Dear ImGui。
 set(LUALOADER_SOURCES
         src/core/core.cpp
+        src/core/companion_save.cpp
         src/core/logger.cpp
         src/lua/lua_engine.cpp
         src/api/api_common.cpp
