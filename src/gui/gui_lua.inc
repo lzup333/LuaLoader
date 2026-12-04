@@ -269,11 +269,13 @@ int l_gui_item_slot(lua_State *L) {
     const char *id = luaL_checkstring(L, 1);
     const int context = static_cast<int>(luaL_optinteger(L, 2, 0));
     const bool allow_interact = lua_isnoneornil(L, 3) || lua_toboolean(L, 3);
+    const float gap = static_cast<float>(luaL_optnumber(L, 4, -1));
+    luaL_argcheck(L, std::isfinite(gap) && gap >= -1.0f && gap <= 128.0f, 4, "物品格间距无效");
     terraria_item_slot_t *slot = find_item_slot(L, id, true, context);
     if (g_ctx) {
         float x, y;
-        constexpr float size = 52.0f;
-        place(x, y, size, size);
+        const float size = gap >= 0.0f ? terraria_item_slot_size() : 52.0f;
+        place(x, y, size, size, gap);
         const bool hovered = mouse_in(x, y, size, size);
         if (slot && hovered)
             g_hover_gui = true;
@@ -294,6 +296,12 @@ int l_gui_item_slot(lua_State *L) {
     lua_pushinteger(L, stack);
     lua_pushinteger(L, prefix);
     return 3;
+}
+
+int l_gui_item_slot_size(lua_State *L) {
+    lua_pushnumber(L, terraria_item_slot_size());
+    lua_pushnumber(L, pad());
+    return 2;
 }
 
 /// mod.gui.set_item_slot(id, type[, stack=1[, prefix=0]]) -> bool
@@ -1299,6 +1307,7 @@ const luaL_Reg gui_funcs[] = {
     {"separator", l_gui_separator},
     {"spacing", l_gui_spacing},
     {"item_slot", l_gui_item_slot},
+    {"item_slot_size", l_gui_item_slot_size},
     {"set_item_slot", l_gui_set_item_slot},
     {"get_item_slot", l_gui_get_item_slot},
     {"clear_item_slot", l_gui_clear_item_slot},

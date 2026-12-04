@@ -308,6 +308,12 @@ void terraria_item_slot_clear(terraria_item_slot_t *slot) {
     terraria_item_slot_set_item(slot, 0, 0, 0);
 }
 
+float terraria_item_slot_size(void) {
+    if (!g_initialized)
+        init_item_slots();
+    return 52.0f * read_static_float(g_inventory_scale_field, g_inventory_scale_getter, 1.0f);
+}
+
 #if defined(__ANDROID__)
 bool terraria_item_slot_drop(terraria_item_slot_t *slot) {
     patch_handle_t item = PATCH_NULL;

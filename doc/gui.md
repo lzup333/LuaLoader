@@ -67,7 +67,8 @@ end
 
 相关接口：
 
-- `item_slot(id, context=0, allow_interact=true) -> type, stack, prefix`：排入当前布局并读取物品格，空格返回 `0, 0, 0`。普通格用默认上下文，展示格可传 `false` 禁用交互。
+- `item_slot(id, context=0, allow_interact=true, gap?) -> type, stack, prefix`：排入当前布局并读取物品格，空格返回 `0, 0, 0`。传入非负 `gap` 时，按原版格子绘制尺寸布局，并设置行列间距。
+- `item_slot_size() -> size, padding`：返回当前原版格子的边长和面板单侧内边距，可用于计算网格所需宽度。
 - `set_item_slot(id, type, stack=1, prefix=0) -> bool`：替换格中物品。槽位不存在时按默认上下文创建。词缀 ID 为 `0` 时不附加词缀，非零时调用原版词缀逻辑。无法应用指定词缀时返回 `false`，保留原有物品。
 - `get_item_slot(id) -> type, stack, prefix`：读取物品，不要求当前正在绘制窗口。第三个值是原版词缀 ID，`0` 表示无词缀。
 - `clear_item_slot(id)`：清空物品格。

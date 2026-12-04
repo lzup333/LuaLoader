@@ -1189,18 +1189,18 @@ struct Ctx {
 Ctx *g_ctx = nullptr;
 std::string g_current_mod;
 
-void place(float &x, float &y, const float w, const float h) {
+void place(float &x, float &y, const float w, const float h, const float gap = -1.0f) {
     if (!g_ctx->same_line) {
         g_ctx->cx = 0.0f;
         g_ctx->cy += g_ctx->prev_h;
         if (g_ctx->prev_h > 0.0f)
-            g_ctx->cy += 4.0f * g_scale; // 行间留白
+            g_ctx->cy += gap >= 0.0f ? gap : 4.0f * g_scale;
         g_ctx->prev_h = 0.0f;
     }
     g_ctx->same_line = false;
     x = g_ctx->ox + g_ctx->cx;
     y = g_ctx->oy + g_ctx->cy;
-    g_ctx->cx += w + item_gap();
+    g_ctx->cx += w + (gap >= 0.0f ? gap : item_gap());
     if (h > g_ctx->prev_h)
         g_ctx->prev_h = h;
 }
