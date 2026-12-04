@@ -25,9 +25,11 @@
 | `on_save(ctx)` | `.plr.tef.ll` | 原版角色写档方法返回后 |
 | `on_world_load(ctx)` | `.wld.tef.ll` | 原版世界加载成功后 |
 | `on_world_save(ctx)` | `.wld.tef.ll` | 原版世界写档方法返回后 |
-| `on_world_exit(ctx)` | — | 保存并退出流程结束后，在主线程调用 |
+| `on_world_exit(ctx)` | — | 本地世界退出或联机离服后，在主线程调用 |
+| `on_server_join(ctx, server_character)` | — | 客户端进入服务器世界后，在主线程调用一次。第二个参数表示服务器是否管理角色数据 |
+| `on_server_leave(ctx)` | — | 主动离服保存完成或断线清理结束后，在主线程调用一次，随后调用 `on_world_exit` |
 
-`on_world_exit` 适合清空面板、临时缓存或旧世界的引用。普通保存和自动存档不会触发它，调用时也不会打开伴生存档写入上下文。
+`on_world_exit` 适合清空面板、临时缓存或旧世界的引用。普通保存和自动存档不会触发它。入服、离服和退出世界回调均不打开伴生存档。访客的本地角色数据仍在 `on_load` 和 `on_save` 中读写 `.plr.tef.ll`。远程世界使用入服和离服回调，本地世界伴生存档仍由 `on_world_load` 和 `on_world_save` 管理。
 
 ```lua
 local visits = 0

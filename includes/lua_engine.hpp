@@ -55,6 +55,8 @@ struct lua_mod_handle_t {
     int world_save_ref{LUA_NOREF};
     int world_load_ref{LUA_NOREF};
     int world_exit_ref{LUA_NOREF};
+    int server_join_ref{LUA_NOREF};
+    int server_leave_ref{LUA_NOREF};
     int gui_ref{LUA_NOREF};                             ///< 入口模块返回值中的 on_gui
     std::unordered_map<std::string, int> net_recv_refs; ///< mod.net.on 按频道注册的服务端收包回调
     std::vector<int> hook_slots;                        ///< 该 Mod 申请的钩子槽位（用于卸载时清理）
@@ -79,6 +81,8 @@ void call_init(lua_mod_handle_t *handle);
 /// 玩家存档完成后调用入口生命周期表的 on_save(mod)（若存在）
 void call_on_save(lua_mod_handle_t *handle);
 void call_on_world_exit(lua_mod_handle_t *handle);
+void call_on_server_join(lua_mod_handle_t *handle, bool server_character);
+void call_on_server_leave(lua_mod_handle_t *handle);
 
 /// 调用入口生命周期表的 on_gui(mod)（若存在）；在原生 GUI 帧内执行
 void call_on_gui(lua_mod_handle_t *handle);

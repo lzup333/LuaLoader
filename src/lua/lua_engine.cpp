@@ -26,6 +26,7 @@
 #include "lua_api.hpp"
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -99,15 +100,18 @@ static bool run_entry(lua_State *L, const std::string &path, std::string &err) {
     return true;
 }
 
-/// 调用生命周期函数，并将全局 mod 表作为唯一参数传入。
-static void protected_call(lua_State *L, const int ref, const char *what) {
+/// 调用生命周期函数，第一个参数是全局 mod 表。
+static void protected_call(lua_State *L, const int ref, const char *what,
+                           std::optional<bool> server_character = std::nullopt) {
     if (ref == LUA_NOREF)
         return;
     const int base = lua_gettop(L);
     lua_pushcfunction(L, traceback);
     lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
     lua_getglobal(L, "mod");
-    if (lua_pcall(L, 1, 0, base + 1) != LUA_OK) {
+    if (server_character.has_value())
+        lua_pushboolean(L, *server_character);
+    if (lua_pcall(L, server_character.has_value() ? 2 : 1, 0, base + 1) != LUA_OK) {
         const char *msg = lua_tostring(L, -1);
         LOG_ERROR("[lua] {} failed: {}", what, msg ? msg : "unknown error");
     }
@@ -145,7 +149,7 @@ static bool validate_lifecycle_table(lua_State *L, const int table_idx, std::str
         const std::string key = lua_tostring(L, -2);
         if (key != "init" && key != "on_save" && key != "on_gui" &&
             key != "on_load" && key != "on_world_save" && key != "on_world_load" &&
-            key != "on_world_exit") {
+            key != "on_world_exit" && key != "on_server_join" && key != "on_server_leave") {
             err = "entry lifecycle table: unknown field '" + key + "'";
             lua_pop(L, 2);
             return false;
@@ -242,6 +246,8 @@ bool load(lua_mod_handle_t *handle, const std::string &config_path, const std::s
         !ref_lifecycle_field(L, lifecycle, "on_world_save", handle->world_save_ref, err) ||
         !ref_lifecycle_field(L, lifecycle, "on_world_load", handle->world_load_ref, err) ||
         !ref_lifecycle_field(L, lifecycle, "on_world_exit", handle->world_exit_ref, err) ||
+        !ref_lifecycle_field(L, lifecycle, "on_server_join", handle->server_join_ref, err) ||
+        !ref_lifecycle_field(L, lifecycle, "on_server_leave", handle->server_leave_ref, err) ||
         !ref_lifecycle_field(L, lifecycle, "on_gui", handle->gui_ref, err)) {
         lua_pop(L, 1);
         close(handle);
@@ -272,6 +278,16 @@ void call_on_gui(lua_mod_handle_t *handle) {
 void call_on_world_exit(lua_mod_handle_t *handle) {
     if (handle && handle->L)
         protected_call(handle->L, handle->world_exit_ref, "lifecycle.on_world_exit");
+}
+
+void call_on_server_join(lua_mod_handle_t *handle, bool server_character) {
+    if (handle && handle->L)
+        protected_call(handle->L, handle->server_join_ref, "lifecycle.on_server_join", server_character);
+}
+
+void call_on_server_leave(lua_mod_handle_t *handle) {
+    if (handle && handle->L)
+        protected_call(handle->L, handle->server_leave_ref, "lifecycle.on_server_leave");
 }
 
 void uninstall_hooks(lua_mod_handle_t *handle) {
@@ -313,7 +329,7 @@ void close(lua_mod_handle_t *handle) {
     handle->init_ref = LUA_NOREF;
     handle->save_ref = LUA_NOREF;
     handle->load_ref = handle->world_save_ref = handle->world_load_ref = LUA_NOREF;
-    handle->world_exit_ref = LUA_NOREF;
+    handle->world_exit_ref = handle->server_join_ref = handle->server_leave_ref = LUA_NOREF;
     handle->gui_ref = LUA_NOREF;
     handle->net_recv_refs.clear();
 }

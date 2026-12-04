@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -38,8 +39,18 @@ thread_local bool dispatching = false;
 std::mutex file_lock;
 
 patch_hook_id_t hooks[] = {PATCH_HOOK_INVALID_ID, PATCH_HOOK_INVALID_ID, PATCH_HOOK_INVALID_ID,
+                           PATCH_HOOK_INVALID_ID, PATCH_HOOK_INVALID_ID, PATCH_HOOK_INVALID_ID,
                            PATCH_HOOK_INVALID_ID, PATCH_HOOK_INVALID_ID};
 std::atomic<bool> world_exit_pending{false};
+#if defined(__ANDROID__)
+patch_handle_t quitting_getter{};
+#else
+std::atomic<bool> save_and_quit_started{false};
+#endif
+std::atomic<bool> disconnect_pending{false};
+std::atomic<bool> client_join_pending{false};
+bool server_joined = false;
+patch_handle_t net_mode_field{}, game_menu_field{}, game_menu_getter{}, server_character_field{};
 patch_handle_t path_getter{}, cloud_getter{}, world_field{}, world_loaded{}, world_failed{};
 
 Json encode(lua_State *L, int i, int depth, size_t &budget) {
@@ -330,19 +341,91 @@ void world_exit_done(patch_handle_t, void **, void *, const patch_method_signatu
     world_exit_pending.store(true);
 }
 
-void dispatch_world_exit(patch_handle_t, void **, void *, const patch_method_signature_t *) {
-    if (!world_exit_pending.exchange(false))
+#if defined(__ANDROID__)
+bool read_managed_bool(patch_handle_t getter, bool fallback) {
+    // libffi 的窄整数返回值需要一个机器字大小的缓冲区。
+    uintptr_t result = 0;
+    if (!getter || !patchlib_method_invoke_args(getter, nullptr, &result, nullptr))
+        return fallback;
+    return static_cast<uint8_t>(result) != 0;
+}
+
+bool actively_quitting() {
+    return read_managed_bool(quitting_getter, false);
+}
+#else
+bool save_and_quit_start(patch_handle_t, void **, const patch_method_signature_t *, void *) {
+    save_and_quit_started.store(true);
+    return false;
+}
+
+bool actively_quitting() {
+    return save_and_quit_started.load();
+}
+#endif
+
+void client_setup_done(patch_handle_t, void **, void *, const patch_method_signature_t *) {
+#if !defined(__ANDROID__)
+    save_and_quit_started.store(false);
+#endif
+    client_join_pending.store(true);
+}
+
+void client_loop_done(patch_handle_t, void **, void *, const patch_method_signature_t *) {
+    client_join_pending.store(false);
+    disconnect_pending.store(true);
+}
+
+bool playing_as_client() {
+    int mode = 0;
+    if (net_mode_field)
+        patchlib_field_get_value(net_mode_field, nullptr, &mode);
+    if (mode != 1)
+        return false;
+    bool menu = true;
+    if (game_menu_field) {
+        patchlib_field_get_value(game_menu_field, nullptr, &menu);
+        return !menu;
+    }
+#if defined(__ANDROID__)
+    return !read_managed_bool(game_menu_getter, true);
+#else
+    return false;
+#endif
+}
+
+void dispatch_world_lifecycle(patch_handle_t, void **, void *, const patch_method_signature_t *) {
+    const bool saved_and_quit = world_exit_pending.exchange(false);
+    // 主动退出由保存线程落盘。连接线程可能更早结束，必须等保存回调返回。
+    const bool disconnected = disconnect_pending.exchange(false) && server_joined && !actively_quitting();
+    const bool left_server = server_joined && (saved_and_quit || disconnected);
+    if (left_server)
+        server_joined = false;
+    if (saved_and_quit || left_server) {
+        for (const auto &entry : core::lua_mod_handles) {
+            if (left_server)
+                lua_engine::call_on_server_leave(entry.second);
+            lua_engine::call_on_world_exit(entry.second);
+        }
         return;
-    for (const auto &entry : core::lua_mod_handles)
-        lua_engine::call_on_world_exit(entry.second);
+    }
+    if (!server_joined && client_join_pending.load() && !actively_quitting() &&
+        playing_as_client() && client_join_pending.exchange(false)) {
+        server_joined = true;
+        bool server_character = true;
+        if (server_character_field)
+            patchlib_field_get_value(server_character_field, nullptr, &server_character);
+        for (const auto &entry : core::lua_mod_handles)
+            lua_engine::call_on_server_join(entry.second, server_character);
+    }
 }
 
 void hook(size_t index, const char *ns, const char *type, const char *name, int argc,
-          void (*postfix)(patch_handle_t, void **, void *, const patch_method_signature_t *)) {
+          postfix_callback_t postfix, prefix_callback_t prefix = nullptr) {
     auto cls = patchlib_type_get_type(ns, type);
     auto method = cls ? patchlib_type_get_method_by_param_count(cls, name, argc) : nullptr;
     if (method)
-        hooks[index] = patchlib_install_prepost_hook(method, nullptr, postfix);
+        hooks[index] = patchlib_install_prepost_hook(method, prefix, postfix);
     if (hooks[index] == PATCH_HOOK_INVALID_ID)
         LOG_WARN("[伴生存档] 无法挂接 {}.{}", type, name);
     patchlib_free(method);
@@ -371,8 +454,17 @@ void install() {
         path_getter = patchlib_type_get_method_by_param_count(data, "get_Path", 0);
         cloud_getter = patchlib_type_get_method_by_param_count(data, "get_IsCloudSave", 0);
     }
-    if (main)
+    if (main) {
         world_field = patchlib_type_get_field(main, "ActiveWorldFileData");
+        net_mode_field = patchlib_type_get_field(main, "netMode");
+        server_character_field = patchlib_type_get_field(main, "ServerSideCharacter");
+#if defined(__ANDROID__)
+        game_menu_getter = patchlib_type_get_method_by_param_count(main, "get_gameMenu", 0);
+        quitting_getter = patchlib_type_get_method_by_param_count(main, "get_Quitting", 0);
+#else
+        game_menu_field = patchlib_type_get_field(main, "gameMenu");
+#endif
+    }
     if (gen) {
 #if defined(__ANDROID__)
         world_loaded = patchlib_type_get_field(gen, "loadSuccess");
@@ -384,9 +476,15 @@ void install() {
     patchlib_free(gen);
 
     hook(0, "Terraria.IO", "PlayerFileData", "SetAsActive", 0, player_loaded);
-    hook(3, "Terraria", "Main", "Update", 1, dispatch_world_exit);
-    if (hooks[3] != PATCH_HOOK_INVALID_ID)
+    hook(3, "Terraria", "Main", "Update", 1, dispatch_world_lifecycle);
+    if (hooks[3] != PATCH_HOOK_INVALID_ID) {
         hook(4, "Terraria", "WorldGen", "SaveAndQuitCallBack", 1, world_exit_done);
+#if !defined(__ANDROID__)
+        hook(5, "Terraria", "WorldGen", "SaveAndQuit", 1, nullptr, save_and_quit_start);
+#endif
+        hook(6, "Terraria", "Netplay", "InnerClientLoop", 0, client_loop_done);
+        hook(7, "Terraria", "Netplay", "ClientLoopSetup", 1, client_setup_done);
+    }
 #if defined(__ANDROID__)
     hook(1, "Terraria.IO", "WorldFile", "InternalSaveWorld", 2, world_saved);
     hook(2, "Terraria.IO", "WorldFile", "LoadWorld", 1, world_load_done);
@@ -403,7 +501,17 @@ void shutdown() {
         id = PATCH_HOOK_INVALID_ID;
     }
     world_exit_pending.store(false);
-    for (auto *handle : {&path_getter, &cloud_getter, &world_field, &world_loaded, &world_failed}) {
+#if defined(__ANDROID__)
+    patchlib_free(quitting_getter);
+    quitting_getter = nullptr;
+#else
+    save_and_quit_started.store(false);
+#endif
+    disconnect_pending.store(false);
+    client_join_pending.store(false);
+    server_joined = false;
+    for (auto *handle : {&path_getter, &cloud_getter, &world_field, &world_loaded, &world_failed,
+                         &net_mode_field, &game_menu_field, &game_menu_getter, &server_character_field}) {
         patchlib_free(*handle);
         *handle = nullptr;
     }
