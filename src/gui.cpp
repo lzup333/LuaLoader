@@ -215,6 +215,7 @@ void install() {
         patchlib_free(update_input);
         patchlib_free(input_cls);
     }
+    g_m_cursor_layer = get_method(main_type, "DrawInterface_36_Cursor", 0);
     g_m_carried_item_layer = get_method(main_type, "DrawInterface_38_MouseCarriedObject", 0);
 #if defined(__ANDROID__)
     if (g_m_carried_item_layer)
@@ -298,6 +299,8 @@ void shutdown() {
     g_carried_draw_hook = PATCH_HOOK_INVALID_ID;
     g_carried_draw_pending = g_carried_draw_replaying = false;
 #endif
+    patchlib_free(g_m_cursor_layer);
+    g_m_cursor_layer = nullptr;
     patchlib_free(g_m_carried_item_layer);
     g_m_carried_item_layer = nullptr;
 #if defined(__ANDROID__)

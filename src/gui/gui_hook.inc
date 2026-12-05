@@ -979,20 +979,20 @@ bool defer_carried_draw(patch_handle_t, void **, const patch_method_signature_t 
 
 void redraw_game_cursor(patch_handle_t main_instance) {
 #if defined(__ANDROID__)
-    if (!g_carried_draw_pending)
-        return;
+    const bool draw_carried_item = g_carried_draw_pending;
     g_carried_draw_pending = false;
+    bool mouse_mode = false;
+    if (g_need_cursor_redraw && g_m_cursor_layer && g_gfx.f_cm_instance && g_gfx.f_cm_mouse_mode) {
+        // 与原版指针层使用同一个鼠标模式，热插拔后随游戏状态更新。
+        if (auto *manager = read_static_object(g_gfx.f_cm_instance))
+            patchlib_field_get_value(g_gfx.f_cm_mouse_mode, manager, &mouse_mode);
+    }
+    if (!mouse_mode && !draw_carried_item)
+        return;
 #else
     if (!g_need_cursor_redraw)
         return;
-    if (!g_m_cursor_layer) {
-        patch_handle_t main_t = patchlib_type_get_type("Terraria", "Main");
-        if (main_t && patchlib_is_valid(main_t)) {
-            g_m_cursor_layer =
-                patchlib_type_get_method_by_param_count(main_t, "DrawInterface_36_Cursor", 0);
-            patchlib_free(main_t);
-        }
-    }
+    const bool draw_carried_item = true;
 #endif
 
     patch_handle_t sb = read_static_object(g_gfx.f_sprite_batch);
@@ -1004,7 +1004,7 @@ void redraw_game_cursor(patch_handle_t main_instance) {
     if (patchlib_is_valid(g_m_cursor_layer))
         patchlib_method_invoke_args(g_m_cursor_layer, PATCH_NULL, nullptr, nullptr);
 #endif
-    if (g_m_carried_item_layer && has_carried_item()) {
+    if (draw_carried_item && g_m_carried_item_layer && has_carried_item()) {
 #if defined(__ANDROID__)
         // 原版携带物品读取 Main.mouseX/Y，面板捕获触点时这两个值可能停在旧位置。
         const auto &mx = g_gfx.a_mouse_x;
@@ -1032,6 +1032,11 @@ void redraw_game_cursor(patch_handle_t main_instance) {
             set_position(old_x, old_y);
 #endif
     }
+#if defined(__ANDROID__)
+    // PE 原版指针层会结束当前批次并自行开启新批次，放在现有物品绘制之后。
+    if (mouse_mode)
+        patchlib_method_invoke_args(g_m_cursor_layer, PATCH_NULL, nullptr, nullptr);
+#endif
     sb_end();
     g_sb = nullptr;
     patchlib_free(sb);

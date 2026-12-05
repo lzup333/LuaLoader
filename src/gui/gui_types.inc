@@ -210,6 +210,7 @@ struct Gfx {
     patch_handle_t m_setup_rendering_ui{nullptr};
     patch_handle_t m_adjust_real_screen{nullptr};
     patch_handle_t f_cm_instance{nullptr};
+    patch_handle_t f_cm_mouse_mode{nullptr};
     patch_handle_t m_cm_get_num_cursors{nullptr};
     patch_handle_t m_cm_get_cursor{nullptr};
     patch_handle_t f_cursor_pos{nullptr};
@@ -323,6 +324,7 @@ void resolve_gfx() {
     const patch_handle_t t_cm = patchlib_type_get_type("", "CursorManager");
     if (t_cm) {
         g_gfx.f_cm_instance = patchlib_type_get_field(t_cm, "Instance");
+        g_gfx.f_cm_mouse_mode = patchlib_type_get_field(t_cm, "ActivateMouseMode");
         g_gfx.m_cm_get_num_cursors = get_method(t_cm, "GetNumCursors", 0);
         g_gfx.m_cm_get_cursor = get_method(t_cm, "GetCursor", 1);
     }
@@ -380,6 +382,7 @@ void release_gfx() {
     patchlib_free(g_gfx.m_setup_rendering_ui);
     patchlib_free(g_gfx.m_adjust_real_screen);
     patchlib_free(g_gfx.f_cm_instance);
+    patchlib_free(g_gfx.f_cm_mouse_mode);
     patchlib_free(g_gfx.m_cm_get_num_cursors);
     patchlib_free(g_gfx.m_cm_get_cursor);
     patchlib_free(g_gfx.f_cursor_pos);
